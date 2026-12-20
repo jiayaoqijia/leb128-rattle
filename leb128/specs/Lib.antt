@@ -1,0 +1,14 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Numbers` and `Streams` are the specification. A reviewer can skip `Groups`, which only private functions need, and
+-- `Lemmas`, which is proved from the others.
+
+pub mod Groups
+pub mod Lemmas
+pub mod Numbers
+pub mod Streams
+
+pub use Rattle.leb128.specs.Groups as groups
+pub from Rattle.leb128.specs.Numbers use *
+pub use Rattle.leb128.specs.Streams as streams

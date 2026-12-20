@@ -1,0 +1,174 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- From the groups that were read to the number: when it fits, and its value. The cases are by the number of bytes
+-- before the last one, so that each power of 128 is a numeral.
+
+from Prim.Native.Nat use bit_or, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.leb128.specs.Lemmas use unsigned-append, unsigned-small
+from Rattle.leb128.specs.Numbers use fits_i64, fits_u64, is_i64, twos_complement, unsigned
+from RattleIntegers.Integer use difference, negsuc, pos, ℤ, ◌-ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Bits use bit_or-zero, bit_or_comm, mul-two-pow-bit_or
+from native.Bool use eqb, leb, ltb
+from native.List use length, length-append
+from native.Nat use pow-le-pow_right
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The bytes as a number below `128 ^ k`, and the last byte above it
+pub last-split : (front : List ℕ) (last : ℕ) → last < 128
+    → (unsigned (front ++ [ last ]) ≡ unsigned front + 128 ^ length front * last)
+      × (unsigned front < 128 ^ length front)
+      × (length (front ++ [ last ]) ≡ suc (length front))
+last-split front last small =
+    let whole = unsigned-append front [ last ] in
+    let one : unsigned [ last ] ≡ last = omega in
+    (rw one at whole, unsigned-small front, grind (length-append front [ last ]))
+
+-- ---- Unsigned
+
+-- What `to_u64` tests, on plain numbers: `k` bytes before the last.
+abbrev pub u64_fits : ℕ → ℕ → Bool
+u64_fits k last = ltb k 9 || (eqb k 9 && leb last 1)
+
+pub u64-at : (k low last : ℕ) → low < 128 ^ k → last < 128
+    → (u64_fits k last ≡ true → (leb (suc k) 10 && ltb (low + 128 ^ k * last) (2 ^ 64) ≡ true)
+        × ((low + 128 ^ k * last) % 2 ^ 64 ≡ low + 128 ^ k * last))
+      × (u64_fits k last ≡ false → leb (suc k) 10 && ltb (low + 128 ^ k * last) (2 ^ 64) ≡ false)
+u64-at zero low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc zero) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc zero)) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc zero))) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc zero)))) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc (suc zero))))) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc (suc (suc zero)))))) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc (suc (suc (suc zero))))))) low last small top = (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) low last small top =
+    (λ yes. (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) low last small top =
+    (λ yes. let one : last ≤ 1 = grind_qf only yes in (grind_qf, omega), λ no. grind_qf)
+u64-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc k)))))))))) low last small top =
+    (λ clash. absurd (grind_qf only clash), λ _. grind_qf)
+
+-- ---- Signed
+
+-- What `to_i64` gives for fewer than ten bytes: `k` before the last one. `sign` is all bits above those that were read.
+abbrev pub sign_of : ℕ → ℕ → ℕ
+sign_of count last = cond (ltb last 64) 0 ((2 ^ 64 - 1 - 0) * 2 ^ (7 * count) % 2 ^ 64)
+
+pub i64-short : (k low last : ℕ) → k < 9 → low < 128 ^ k → last < 128
+    → (leb (suc k) 10 && is_i64 (twos_complement (low + 128 ^ k * last) (suc k)) ≡ true)
+      × (signed 64 (bit_or (low + 128 ^ k * last) (sign_of (suc k) last))
+          ≡ twos_complement (low + 128 ^ k * last) (suc k))
+i64-short zero low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 1 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 1 last ≡ (2 ^ 57 - 1) * 2 ^ 7 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 0 * last) (sign_of 1 last) ≡ (2 ^ 57 - 1) * 2 ^ 7 + (low + 128 ^ 0 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 7 (2 ^ 57 - 1) (low + 128 ^ 0 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc zero) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 2 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 2 last ≡ (2 ^ 50 - 1) * 2 ^ 14 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 1 * last) (sign_of 2 last) ≡ (2 ^ 50 - 1) * 2 ^ 14 + (low + 128 ^ 1 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 14 (2 ^ 50 - 1) (low + 128 ^ 1 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc zero)) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 3 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 3 last ≡ (2 ^ 43 - 1) * 2 ^ 21 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 2 * last) (sign_of 3 last) ≡ (2 ^ 43 - 1) * 2 ^ 21 + (low + 128 ^ 2 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 21 (2 ^ 43 - 1) (low + 128 ^ 2 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc zero))) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 4 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 4 last ≡ (2 ^ 36 - 1) * 2 ^ 28 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 3 * last) (sign_of 4 last) ≡ (2 ^ 36 - 1) * 2 ^ 28 + (low + 128 ^ 3 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 28 (2 ^ 36 - 1) (low + 128 ^ 3 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc (suc zero)))) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 5 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 5 last ≡ (2 ^ 29 - 1) * 2 ^ 35 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 4 * last) (sign_of 5 last) ≡ (2 ^ 29 - 1) * 2 ^ 35 + (low + 128 ^ 4 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 35 (2 ^ 29 - 1) (low + 128 ^ 4 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc (suc (suc zero))))) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 6 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 6 last ≡ (2 ^ 22 - 1) * 2 ^ 42 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 5 * last) (sign_of 6 last) ≡ (2 ^ 22 - 1) * 2 ^ 42 + (low + 128 ^ 5 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 42 (2 ^ 22 - 1) (low + 128 ^ 5 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc (suc (suc (suc zero)))))) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 7 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 7 last ≡ (2 ^ 15 - 1) * 2 ^ 49 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 6 * last) (sign_of 7 last) ≡ (2 ^ 15 - 1) * 2 ^ 49 + (low + 128 ^ 6 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 49 (2 ^ 15 - 1) (low + 128 ^ 6 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc (suc (suc (suc (suc zero))))))) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 8 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 8 last ≡ (2 ^ 8 - 1) * 2 ^ 56 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 7 * last) (sign_of 8 last) ≡ (2 ^ 8 - 1) * 2 ^ 56 + (low + 128 ^ 7 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 56 (2 ^ 8 - 1) (low + 128 ^ 7 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) low last _ small top = let cases : (last < 64) ⊎ (64 ≤ last) = omega in elim cases [
+  | inl lo ↦ let is : ltb last 64 ≡ true = grind only lo in
+      let none : sign_of 9 last ≡ 0 = rw is refl in (grind (integers), rw none (grind (integers, bit_or-zero)))
+  | inr hi ↦ let is : ltb last 64 ≡ false = grind only hi in
+      let all : sign_of 9 last ≡ (2 ^ 1 - 1) * 2 ^ 63 = rw is refl in
+      let joined_up : bit_or (low + 128 ^ 8 * last) (sign_of 9 last) ≡ (2 ^ 1 - 1) * 2 ^ 63 + (low + 128 ^ 8 * last) =
+        rw all (bit_or_comm _ _ ∙ mul-two-pow-bit_or 63 (2 ^ 1 - 1) (low + 128 ^ 8 * last) omega) in
+      (grind (integers), rw joined_up (grind integers))
+]
+i64-short (suc (suc (suc (suc (suc (suc (suc (suc (suc k))))))))) _ _ large _ _ = absurd omega
+
+-- Ten bytes: the last has only the highest bit, and the sign.
+i64-nine : (low last : ℕ) → low < 128 ^ 9 → last < 128
+    → (((last ≡ 0) ⊎ (last ≡ 127))
+        → (leb 10 10 && is_i64 (twos_complement (low + 128 ^ 9 * last) 10) ≡ true)
+          × (signed 64 ((low + 128 ^ 9 * last) % 2 ^ 64) ≡ twos_complement (low + 128 ^ 9 * last) 10))
+      × (¬ (last ≡ 0) → ¬ (last ≡ 127) → leb 10 10 && is_i64 (twos_complement (low + 128 ^ 9 * last) 10) ≡ false)
+i64-nine low last small top =
+    (λ which. elim which [
+      | inl zero_byte ↦ rw zero_byte (grind integers, grind integers)
+      | inr full ↦ rw full (grind integers, grind integers)
+    ], λ not_zero not_full. grind integers)
+
+
+pub i64-ten : (k low last : ℕ) → k ≡ 9 → low < 128 ^ k → last < 128
+    → (((last ≡ 0) ⊎ (last ≡ 127))
+        → (leb (suc k) 10 && is_i64 (twos_complement (low + 128 ^ k * last) (suc k)) ≡ true)
+          × (signed 64 ((low + 128 ^ k * last) % 2 ^ 64) ≡ twos_complement (low + 128 ^ k * last) (suc k)))
+      × (¬ (last ≡ 0) → ¬ (last ≡ 127)
+        → leb (suc k) 10 && is_i64 (twos_complement (low + 128 ^ k * last) (suc k)) ≡ false)
+i64-ten k low last nine small top = rw nine (i64-nine low last (rw nine at small) top)
+
+-- Below 64 bits, nothing wraps.
+pub no-wrap : (k u : ℕ) → k < 9 → u < 128 ^ suc k → u % 2 ^ 64 ≡ u
+no-wrap k u short small =
+    let most : 128 ^ suc k ≤ 128 ^ 9 = pow-le-pow_right {n = 128} omega {i = suc k} {j = 9} omega in omega

@@ -1,0 +1,53 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What reading and writing a number do to any `Read` and any `Write`, in terms of what the impl says of its own
+-- `read_exact` and `write_all`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.leb128.specs.Numbers use IsNumber, ends
+from Rattle.leb128.types use read-Error
+use Rattle.leb128.types
+from Rattle.std.specs.System.Io.Streams use Answer, Moving, Reading, Steps, Writing
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- One byte was read.
+abbrev pub Gets : {S : Type 0} → Reading S (Unit {0}) → Moving S
+Gets reads before got after =
+    (old : List ℕ) × (length old ≡ 1) × (length got ≡ 1) × reads before old got (Ok tt) after
+
+-- Reading one byte failed.
+abbrev pub Fails : {S : Type 0} → Reading S (Unit {0}) → (before : S) (error : ℕ) (after : S) → Type 0
+Fails reads before error after =
+    (old : List ℕ) × (new : List ℕ) × (length old ≡ 1) × reads before old new (Err error) after
+
+-- The bytes that were read, one at a time, are one number. Or else all of them say that more follow, and the next
+-- can't be read.
+abbrev pub ReadsNumber : {S A : Type 0} → Reading S (Unit {0}) → (fits : List ℕ → Bool) → (value : List ℕ → A)
+    → (before : S) → Result A read-Error → (after : S) → Type 0
+ReadsNumber {S} reads fits value before (Ok n) after =
+    (bytes : List ℕ) × Steps (Gets reads) before bytes after
+    × IsNumber bytes × (fits bytes ≡ true) × (n ≡ value bytes)
+ReadsNumber {S} reads fits value before (Err types.read-Error.Overflow) after =
+    (bytes : List ℕ) × Steps (Gets reads) before bytes after × IsNumber bytes × (fits bytes ≡ false)
+ReadsNumber {S} reads fits value before (Err (types.read-Error.IoError error)) after =
+    (bytes : List ℕ) × (middle : S) × Steps (Gets reads) before bytes middle
+    × (ends bytes ≡ false) × Fails reads middle error after
+
+-- One byte was written.
+abbrev pub Puts : {S : Type 0} → Writing S (Unit {0}) → Moving S
+Puts writes before put after = (length put ≡ 1) × writes before put (Ok tt) after
+
+-- All the bytes were written, one at a time. Or else some were, and the next can't be.
+abbrev pub WritesBytes : {S : Type 0} → Writing S (Unit {0}) → (bytes : List ℕ)
+    → (before : S) → Answer ℕ → (after : S) → Type 0
+WritesBytes writes bytes before (Ok count) after =
+    Steps (Puts writes) before bytes after × (count ≡ length bytes)
+WritesBytes {S} writes bytes before (Err error) after =
+    (sent : List ℕ) × (byte : ℕ) × (left : List ℕ) × (middle : S) × (bytes ≡ sent ++ byte ∷ left)
+    × Steps (Puts writes) before sent middle
+    × writes middle [ byte ] (Err error) after

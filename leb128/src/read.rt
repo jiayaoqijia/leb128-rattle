@@ -1,0 +1,175 @@
+// Copyright 2026 The leb128-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading numbers.
+
+use crate::{CONTINUATION_BIT, SIGN_BIT, low_bits_of_byte};
+use std::fmt;
+use std::io;
+
+/// Why a number can't be read.
+#[derive(Debug, Drop)]
+pub enum Error {
+    /// The reader failed, or it ended before the number did.
+    IoError(io::Error),
+    /// The number doesn't fit in 64 bits, or it has more than ten bytes.
+    Overflow,
+}
+
+impl From<io::Error> for Error {
+    ghost from_gives = { λ error result. result ≡ types.read-Error.IoError error };
+
+    fn from(e: io::Error) -> Self {
+        Error::IoError(e)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::IoError(e) => fmt::Display::fmt(e, f),
+            Error::Overflow => write!(f, "The number being read is larger than can be represented"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// What was read of a number: its lowest 64 bits, how many bytes it has, where 11 stands for more than ten, and the
+/// last of them.
+#[derive(Clone, Copy)]
+struct Groups {
+    bits: u64,
+    count: usize,
+    last: u8,
+}
+
+/// Reads an unsigned number, one byte at a time.
+///
+/// After `Overflow`, the whole number has been read, and the next one can follow. This goes on for ever if the reader
+/// gives bytes of 128 and more for ever.
+#[partial]
+pub fn unsigned<R: io::Read>(r: &mut R) -> Result<u64, Error>
+    ensures { specs.streams.ReadsNumber R-Read.read_exact_gives specs.fits_u64 specs.unsigned r.old result r.new }
+    panics_only_if { (it : _) × (buffer : _) × R-Read.read_exact-allows this-call it buffer panic }
+{
+    let groups = groups(r)?;
+    to_u64(groups)
+}
+
+/// Reads a signed number, one byte at a time. The rest is as for `unsigned`.
+#[partial]
+pub fn signed<R: io::Read>(r: &mut R) -> Result<i64, Error>
+    ensures { specs.streams.ReadsNumber R-Read.read_exact_gives specs.fits_i64 specs.signed r.old result r.new }
+    panics_only_if { (it : _) × (buffer : _) × R-Read.read_exact-allows this-call it buffer panic }
+{
+    let groups = groups(r)?;
+    to_i64(groups)
+}
+
+/// Reads an unsigned number from the front of a slice, which becomes what is left. It does what `unsigned` does there,
+/// and always ends.
+#[inline]
+pub fn unsigned_from(bytes: &mut &[u8]) -> Result<u64, Error>
+    ensures result { result ≡ specs.read specs.fits_u64 specs.unsigned bytes.old.now }
+    ensures rest { bytes.new.now ≡ specs.rest bytes.old.now }
+{
+    let groups = groups_from(bytes)?;
+    to_u64(groups)
+}
+
+/// The same for a signed number.
+#[inline]
+pub fn signed_from(bytes: &mut &[u8]) -> Result<i64, Error>
+    ensures result { result ≡ specs.read specs.fits_i64 specs.signed bytes.old.now }
+    ensures rest { bytes.new.now ≡ specs.rest bytes.old.now }
+{
+    let groups = groups_from(bytes)?;
+    to_i64(groups)
+}
+
+#[inline(always)]
+#[partial]
+fn groups<R: io::Read>(r: &mut R) -> Result<Groups, Error>
+    ensures { specs.groups.ReadsGroups R-Read.read_exact_gives r.old result r.new }
+    panics_only_if { (it : _) × (buffer : _) × R-Read.read_exact-allows this-call it buffer panic }
+{
+    let mut bits = 0;
+    let mut count = 0;
+    'bytes: loop {
+        let mut buf = [0];
+        r.read_exact(&mut buf)?;
+        let last = buf[0];
+        bits = with_byte(bits, count, last);
+        if count < 11 {
+            count += 1;
+        }
+        if last < CONTINUATION_BIT {
+            return Ok(Groups { bits, count, last });
+        }
+    }
+}
+
+#[inline(always)]
+fn groups_from(bytes: &mut &[u8]) -> Result<Groups, Error>
+    ensures { specs.groups.SplitsGroups bytes.old.now result bytes.new.now }
+{
+    let list = *bytes;
+    let mut bits = 0;
+    let mut i = 0;
+    'bytes: while i < list.len() {
+        let last = list[i];
+        let count = if i < 11 { i } else { 11 };
+        bits = with_byte(bits, count, last);
+        i += 1;
+        if last < CONTINUATION_BIT {
+            *bytes = list.split_at(i).1;
+            return Ok(Groups { bits, count: if count < 11 { count + 1 } else { 11 }, last });
+        }
+    }
+    *bytes = list.split_at(i).1;
+    Err(Error::IoError(io::Error::from(io::ErrorKind::UnexpectedEof)))
+}
+
+/// The bits with those of the next byte, which comes after `count` others.
+#[inline(always)]
+fn with_byte(bits: u64, count: usize, byte: u8) -> u64
+    requires { count < 10 → bits < 128 ^ count }
+    ensures { count < 10 → result ≡ (bits + 128 ^ count * (byte % 128)) % 2 ^ 64 }
+{
+    if count < 10 { bits | (low_bits_of_byte(byte) as u64) << (7 * count) } else { bits }
+}
+
+#[inline(always)]
+fn to_u64(groups: Groups) -> Result<u64, Error>
+    requires { (bytes : List ℕ) × specs.groups.AreGroups bytes groups }
+    ensures {
+        (bytes : List ℕ) → specs.groups.AreGroups bytes groups
+        → result ≡ cond (specs.fits_u64 bytes) (Ok (specs.unsigned bytes)) (Err types.read-Error.Overflow)
+    }
+{
+    if groups.count < 10 || groups.count == 10 && groups.last <= 1 {
+        Ok(groups.bits)
+    } else {
+        Err(Error::Overflow)
+    }
+}
+
+#[inline(always)]
+fn to_i64(groups: Groups) -> Result<i64, Error>
+    requires { (bytes : List ℕ) × specs.groups.AreGroups bytes groups }
+    ensures {
+        (bytes : List ℕ) → specs.groups.AreGroups bytes groups
+        → result ≡ cond (specs.fits_i64 bytes) (Ok (specs.signed bytes)) (Err types.read-Error.Overflow)
+    }
+{
+    if groups.count < 10 {
+        // The sign goes into all bits above those that were read.
+        let sign = if groups.last >= SIGN_BIT { !0 << (7 * groups.count) } else { 0 };
+        Ok((groups.bits | sign).cast_signed())
+    } else if groups.count == 10 && (groups.last == 0 || groups.last == 0x7f) {
+        Ok(groups.bits.cast_signed())
+    } else {
+        Err(Error::Overflow)
+    }
+}

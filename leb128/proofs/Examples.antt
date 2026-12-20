@@ -1,0 +1,27 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The examples of the DWARF 5 standard, in its section 7.6, computed from the definitions in specs/Numbers.antt. Each
+-- one says that the number is written as these bytes, and that reading the bytes gives the number again.
+
+from Prim.Native.Nat use ℕ
+from Rattle.leb128.specs.Numbers use fits_i64, fits_u64, of_i64, of_u64, read, signed, unsigned
+from RattleGenerated.Prelude use Ok
+from RattleIntegers.Integer use negsuc, pos
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub unsigned-examples :
+    (of_u64 2 ≡ [ 2 ]) × (of_u64 127 ≡ [ 127 ]) × (of_u64 128 ≡ [ 128, 1 ]) × (of_u64 129 ≡ [ 129, 1 ])
+    × (of_u64 130 ≡ [ 130, 1 ]) × (of_u64 12857 ≡ [ 185, 100 ])
+    × (read fits_u64 unsigned [ 185, 100 ] ≡ Ok 12857)
+    × (of_u64 18446744073709551615 ≡ [ 255, 255, 255, 255, 255, 255, 255, 255, 255, 1 ])
+unsigned-examples = (refl, refl, refl, refl, refl, refl, refl, refl)
+
+pub signed-examples :
+    (of_i64 (pos 2) ≡ [ 2 ]) × (of_i64 (negsuc 1) ≡ [ 126 ]) × (of_i64 (pos 127) ≡ [ 255, 0 ])
+    × (of_i64 (negsuc 126) ≡ [ 129, 127 ]) × (of_i64 (pos 128) ≡ [ 128, 1 ]) × (of_i64 (negsuc 127) ≡ [ 128, 127 ])
+    × (of_i64 (pos 129) ≡ [ 129, 1 ]) × (of_i64 (negsuc 128) ≡ [ 255, 126 ])
+    × (read fits_i64 signed [ 255, 126 ] ≡ Ok (negsuc 128))
+    × (of_i64 (negsuc 9223372036854775807) ≡ [ 128, 128, 128, 128, 128, 128, 128, 128, 128, 127 ])
+signed-examples = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)

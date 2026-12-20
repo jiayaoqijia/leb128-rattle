@@ -1,0 +1,36 @@
+// Copyright 2026 The leb128-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading and writing integers in the variable length encoding LEB128, with the interface of the Rust crate `leb128`.
+//!
+//! `specs/Lib.antt` says which bytes make a number and what they stand for, and `specs/Streams.antt` what reading and
+//! writing one does to a stream. The contracts say that each function here does exactly that, and `specs/Lemmas.antt`
+//! has what follows for callers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod read;
+pub mod write;
+
+/// In each byte but the last one of a number, this bit is set.
+pub const CONTINUATION_BIT: u8 = 1 << 7;
+
+/// In the last byte of a negative number, this bit is set.
+pub const SIGN_BIT: u8 = 1 << 6;
+
+/// The seven bits of a byte that belong to the number.
+#[inline]
+pub fn low_bits_of_byte(byte: u8) -> u8
+    ensures { result ≡ byte % 128 }
+{
+    byte & !CONTINUATION_BIT
+}
+
+/// The lowest seven bits.
+#[inline]
+pub fn low_bits_of_u64(val: u64) -> u8
+    ensures { result ≡ val % 128 }
+{
+    low_bits_of_byte((val & 0xff) as u8)
+}

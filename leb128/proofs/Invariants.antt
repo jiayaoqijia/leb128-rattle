@@ -1,0 +1,77 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.leb128.crate.given {𝓁} as asked_for
+from Rattle.leb128.specs use ends, signed_bytes, of_i64, of_u64, unsigned, unsigned_bytes
+from Rattle.leb128.specs.Groups use size
+from Rattle.leb128.specs.Streams use Gets, Puts
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.System.Io.Streams use Steps
+from native.List use drop, length, take
+from std.Bool use false
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub read-groups : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _)
+    → asked_for.read-groups-given g
+read-groups g = record {
+  bytes = λ now.
+    (front : List ℕ) × Steps (Gets g.R-Read.read_exact_gives) now.args.r.old front now.r.old
+    × (ends front ≡ false)
+    × (now.count ≡ min (length front) 11)
+    × (length front < 10 → now.bits ≡ unsigned front);
+}
+
+abbrev pub read-groups_from : asked_for.read-groups_from-given
+read-groups_from = record {
+  bytes = λ now.
+    (now.i ≤ length now.list.now)
+    × (ends (take now.i now.list.now) ≡ false)
+    × (now.i < 10 → now.bits ≡ unsigned (take now.i now.list.now));
+  bytes-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub write-unsigned : (g : _) → asked_for.write-unsigned-given g
+write-unsigned g = record {
+  bytes = λ now.
+    (sent : List ℕ) × (more : ℕ) × Steps (Puts g.W-Write.write_all_gives) now.args.w.old sent now.w.old
+    × (now.bytes_written ≡ length sent)
+    × (length sent + more ≡ 9)
+    × (now.val < 2 * 128 ^ more)
+    × (of_u64 now.args.val ≡ sent ++ unsigned_bytes more now.val);
+  bytes-measure = λ now. 10 - now.bytes_written;
+}
+
+abbrev pub write-unsigned_len : asked_for.write-unsigned_len-given
+write-unsigned_len = record {
+  bytes = λ now.
+    (more : ℕ) × (now.bytes_needed + more ≡ 9)
+    × (now.val < 2 * 128 ^ more)
+    × (length (of_u64 now.args.val) ≡ now.bytes_needed + length (unsigned_bytes more now.val));
+  bytes-measure = λ now. 10 - now.bytes_needed;
+}
+
+abbrev pub write-signed : (g : _) → asked_for.write-signed-given g
+write-signed g = record {
+  bytes = λ now.
+    (sent : List ℕ) × (more : ℕ) × Steps (Puts g.W-Write.write_all_gives) now.args.w.old sent now.w.old
+    × (now.bytes_written ≡ length sent)
+    × (length sent + more ≡ 9)
+    × (size now.val < 128 ^ more)
+    × (of_i64 now.args.val ≡ sent ++ signed_bytes more now.val);
+  bytes-measure = λ now. 10 - now.bytes_written;
+}
+
+abbrev pub write-signed_len : asked_for.write-signed_len-given
+write-signed_len = record {
+  bytes = λ now.
+    (more : ℕ) × (now.bytes_needed + more ≡ 9)
+    × (size now.val < 128 ^ more)
+    × (length (of_i64 now.args.val) ≡ now.bytes_needed + length (signed_bytes more now.val));
+  bytes-measure = λ now. 10 - now.bytes_needed;
+}

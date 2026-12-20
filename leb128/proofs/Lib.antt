@@ -1,0 +1,23 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Groups
+pub mod Numbers
+pub mod Reading
+pub mod Results
+pub mod Steps
+pub mod Writing
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.leb128.crate.proofs.Numbers use low-eight, low-seven
+from Rattle.leb128.crate.needs use low_bits_of_byte-returns-goal
+
+pub ruleset default_tactic = (auto, low-eight)
+
+pub low_bits_of_byte-returns {𝓁} : low_bits_of_byte-returns-goal {𝓁}
+low_bits_of_byte-returns known = low-seven known.args.byte known.ranges.byte

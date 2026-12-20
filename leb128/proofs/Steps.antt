@@ -1,0 +1,136 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on plain variables for the loops.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.leb128.specs.Lemmas use unsigned-append, unsigned-small
+from Rattle.leb128.specs.Groups use size
+from Rattle.leb128.specs.Numbers use ends, is_short, low_bits, signed_bytes, unsigned, unsigned_bytes
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use ltb
+from native.List use get_elem?, length, length-append
+from native.Nat use pow-le-pow_right, pow-succ'
+from RattleIntegers.Integer use floor_div, modulo, neg_ℤ, negsuc, pos, ℤ, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from std.Logic use inl, inr, ◌⊎◌
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub single : (new : List ℕ) (byte : ℕ) → length new ≡ 1 → get_elem? new 0 ≡ Some byte → new ≡ [ byte ]
+single [] _ size _ = absurd (omega only size)
+single (first ∷ []) byte _ is = ap (λ b. b ∷ []) (cc only is)
+single (_ ∷ _ ∷ _) _ size _ = absurd (omega only size)
+
+pub ends-snoc : (front : List ℕ) (byte : ℕ) → ends (front ++ [ byte ]) ≡ (ends front || ltb byte 128)
+ends-snoc [] byte = grind_qf
+ends-snoc (first ∷ front) byte = let step = ends-snoc front byte in grind_qf only step
+
+pub unsigned-snoc : (front : List ℕ) (byte : ℕ)
+    → (unsigned (front ++ [ byte ]) ≡ unsigned front + 128 ^ length front * (byte % 128))
+      × (length (front ++ [ byte ]) ≡ suc (length front))
+unsigned-snoc front byte =
+    let whole = unsigned-append front [ byte ] in
+    let one : unsigned [ byte ] ≡ byte % 128 = omega in
+    (rw one at whole, grind (length-append front [ byte ]))
+
+-- What `with_byte` gave is the value of one more byte.
+pub bits-step : (front : List ℕ) (byte bits count result : ℕ)
+    → count ≡ min (length front) 11
+    → (length front < 10 → bits ≡ unsigned front)
+    → (count < 10 → result ≡ (bits + 128 ^ count * (byte % 128)) % 2 ^ 64)
+    → length front < 9
+    → result ≡ unsigned (front ++ [ byte ])
+bits-step front byte bits count result counted known gave short =
+    let same : count ≡ length front = omega in
+    let (whole, longer) = unsigned-snoc front byte in
+    let small = unsigned-small (front ++ [ byte ]) in
+    let most : 128 ^ length (front ++ [ byte ]) ≤ 128 ^ 9 =
+      pow-le-pow_right {n = 128} omega {i = length (front ++ [ byte ])} {j = 9} omega in
+    let power : 128 ^ count ≡ 128 ^ length front = ap (λ k. 128 ^ k) same in
+    let is : result ≡ (bits + 128 ^ count * (byte % 128)) % 2 ^ 64 = gave omega in
+    let fits : bits + 128 ^ count * (byte % 128) < 2 ^ 64 = grind only (whole, small, most, power, known omega) in
+    grind only (is, fits, whole, power, known omega)
+
+pub bits-small : (front : List ℕ) (bits count : ℕ)
+    → count ≡ min (length front) 11
+    → (length front < 10 → bits ≡ unsigned front)
+    → count < 10 → bits < 128 ^ count
+bits-small front bits count counted known short =
+    let same : count ≡ length front = omega in
+    let small = unsigned-small front in
+    rw (same, known omega) small
+
+-- ---- Writing
+
+pub u-more : (more n : ℕ) → n < 2 * 128 ^ more → 128 ≤ n
+    → (m : ℕ) × (more ≡ suc m) × (unsigned_bytes more n ≡ (128 + n % 128) ∷ unsigned_bytes m (n / 128))
+      × (n / 128 < 2 * 128 ^ m)
+u-more zero n small big = absurd (omega only (small, big))
+u-more (suc m) n small big =
+    let next = pow-succ' 128 m in
+    let large : ltb n 128 ≡ false = grind only big in
+    (m, refl, rw large refl, omega (next, small))
+
+pub u-last : (more n : ℕ) → n < 128 → unsigned_bytes more n ≡ [ n ]
+u-last zero n _ = refl
+u-last (suc m) n small = let is : ltb n 128 ≡ true = grind only small in rw is refl
+
+pub u-head : (more n byte : ℕ) → n < 2 * 128 ^ more
+    → ((128 ≤ n) × (byte ≡ 128 + n % 128)) ⊎ ((n < 128) × (byte ≡ n))
+    → (rest : List ℕ) × (unsigned_bytes more n ≡ byte ∷ rest)
+u-head more n byte small (inl (big, is)) =
+    let (m, _, split, _) = u-more more n small big in (unsigned_bytes m (n / 128), rw is split)
+u-head more n byte small (inr (less, is)) = ([], rw is (u-last more n less))
+
+pub length-u : (more n : ℕ) → n < 2 * 128 ^ more
+    → ((128 ≤ n) × (m : ℕ) × (more ≡ suc m)
+        × (length (unsigned_bytes more n) ≡ suc (length (unsigned_bytes m (n / 128))))
+        × (n / 128 < 2 * 128 ^ m))
+      ⊎ ((n < 128) × (length (unsigned_bytes more n) ≡ 1))
+length-u more n small =
+    let cases : (n < 128) ⊎ (128 ≤ n) = omega in
+    elim cases [
+      | inl less ↦ inr (less, rw (u-last more n less) refl)
+      | inr big ↦ let (m, is, split, smaller) = u-more more n small big in inl (big, m, is, rw split refl, smaller)
+    ]
+
+pub size-i64 : (x : ℤ) → (pos 0 -ℤ pos (2 ^ 63) ≤ℤ x) × (x <ℤ pos (2 ^ 63)) → size x < 128 ^ 9
+size-i64 (pos m) fits = grind (integers)
+size-i64 (negsuc m) fits = grind (integers)
+
+pub short-yes : (x : ℤ) → neg_ℤ (pos 64) ≤ℤ x → x <ℤ pos 64 → is_short x ≡ true
+short-yes (pos m) low high = grind (integers)
+short-yes (negsuc m) low high = grind (integers)
+
+pub short-no : (x : ℤ) → (x <ℤ neg_ℤ (pos 64)) ⊎ (pos 64 ≤ℤ x) → is_short x ≡ false
+short-no (pos m) which = grind (integers)
+short-no (negsuc m) which = grind (integers)
+
+pub low-cast : (x : ℤ) → modulo x (2 ^ 64) % 128 ≡ low_bits x
+low-cast (pos m) = omega
+low-cast (negsuc m) = omega
+
+pub s-last : (more : ℕ) (x : ℤ) → is_short x ≡ true → signed_bytes more x ≡ [ low_bits x ]
+s-last zero x _ = refl
+s-last (suc m) x is = rw is refl
+
+pub s-more : (more : ℕ) (x : ℤ) → size x < 128 ^ more → is_short x ≡ false
+    → (m : ℕ) × (more ≡ suc m) × (signed_bytes more x ≡ (128 + low_bits x) ∷ signed_bytes m (floor_div x 128))
+      × (size (floor_div x 128) < 128 ^ m)
+s-more zero (pos m) small none = absurd (grind only (small, none))
+s-more zero (negsuc m) small none = absurd (grind only (small, none))
+s-more (suc k) (pos m) small none = let next = pow-succ' 128 k in (k, refl, rw none refl, omega (next, small))
+s-more (suc k) (negsuc m) small none = let next = pow-succ' 128 k in (k, refl, rw none refl, omega (next, small))
+
+pub s-head : (more : ℕ) (x : ℤ) (byte : ℕ) → size x < 128 ^ more
+    → ((is_short x ≡ false) × (byte ≡ 128 + low_bits x)) ⊎ ((is_short x ≡ true) × (byte ≡ low_bits x))
+    → (rest : List ℕ) × (signed_bytes more x ≡ byte ∷ rest)
+s-head more x byte small (inl (none, is)) =
+    let (m, _, split, _) = s-more more x small none in (signed_bytes m (floor_div x 128), rw is split)
+s-head more x byte small (inr (short, is)) = ([], rw is (s-last more x short))
+
+pub low-small : (x : ℤ) → low_bits x < 128
+low-small (pos m) = omega
+low-small (negsuc m) = omega

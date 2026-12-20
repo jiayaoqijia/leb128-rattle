@@ -1,0 +1,248 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for `read`.
+from RattleGenerated.Prelude use ThisTarget
+mod Reading ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.leb128.crate.needs use
+    read-signed-returns-goal, read-signed_from-returns-clause-rest-goal, read-signed_from-returns-clause-result-goal,
+    read-signed_from-returns-in_err-groups-clause-rest-goal, read-to_i64-returns-goal, read-to_u64-returns-goal,
+    read-unsigned-returns-goal, read-unsigned_from-returns-clause-rest-goal,
+    read-unsigned_from-returns-clause-result-goal, read-unsigned_from-returns-in_err-groups-clause-rest-goal,
+    read-groups_from-bytes-preserved-goal, read-groups_from-returns-goal, read-groups_from-returns-then-last-lt128-goal,
+    read-with_byte-returns-goal,
+    read-groups-bytes-init-goal, read-groups-bytes-preserved-goal, read-groups-read_exact-allowed-goal,
+    read-groups-returns-then-last-lt128-goal, read-groups-with_byte-bits-requires-goal
+from Rattle.leb128.crate.proofs.Steps use bits-small, bits-step, ends-snoc, single, unsigned-snoc
+from Rattle.leb128.crate.proofs.Groups use sign_of
+from Rattle.leb128.crate.proofs.Results use from-groups, from-split, i64-result, split-failed, u64-result
+from Rattle.leb128.specs.Groups use AreGroups, ReadsGroups, SplitsGroups
+from Rattle.leb128.specs.Numbers use ends, fits_i64, fits_u64, unsigned
+use Rattle.leb128.specs.Numbers as numbers
+from RattleGenerated.Prelude use Err, Ok
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.System.Io.Streams use Steps, no_step, one_more
+from native.List use lengths, drop, drop_of_length-le, length, take, take-append-drop, take_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.leb128.crate.proofs.Numbers use joined-at
+from std.Bool use false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub read-groups-bytes-init {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → read-groups-bytes-init-goal {𝓁}
+read-groups-bytes-init _ _ = ([], no_step, refl, omega, λ _. refl)
+
+pub read-groups-read_exact-allowed {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → read-groups-read_exact-allowed-goal {𝓁}
+read-groups-read_exact-allowed _ _ cause = (_, _, cause)
+
+pub read-groups-with_byte-bits-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → read-groups-with_byte-bits-requires-goal {𝓁}
+read-groups-with_byte-bits-requires _ known =
+    let (front, _, _, counted, bits) = known.bytes.invariant in
+    bits-small front known.bytes.bits known.bytes.count counted bits
+
+pub read-groups-bytes-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → read-groups-bytes-preserved-goal {𝓁}
+read-groups-bytes-preserved generics known =
+    let (front, steps, going, counted, bits) = known.bytes.invariant in
+    let byte = known.element-buf.value in
+    let new = known.borrow-read_exact.new in
+    let is_one : new ≡ [ byte ] = single new byte known.ranges-returned-buf.buf-length known.element-buf.is in
+    let got = subst
+      (λ result. generics.R-Read.read_exact_gives known.bytes.r [ 0 ] new result known.borrow-read_exact-2.new)
+      known.in_ok-read_exact.is known.read_exact.ensures.value in
+    let more : Steps _ known.args.r.old (front ++ new) known.borrow-read_exact-2.new =
+      one_more front new known.bytes.r steps ([ 0 ], refl, known.ranges-returned-buf.buf-length, got) refl in
+    let (_, longer) = unsigned-snoc front byte in
+    (front ++ new, more,
+      rw is_one (ends-snoc front byte ∙ grind),
+      grind,
+      λ short. rw is_one
+        (bits-step front byte known.bytes.bits known.bytes.count known.with_byte-bits.result counted bits
+          known.with_byte-bits.ensures.value (omega only (longer, rw is_one at short))))
+
+pub read-groups-returns-then-last-lt128 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → read-groups-returns-then-last-lt128-goal {𝓁}
+read-groups-returns-then-last-lt128 generics known =
+    let (front, steps, going, counted, bits) = known.bytes.invariant in
+    let byte = known.element-buf.value in
+    let new = known.borrow-read_exact.new in
+    let is_one : new ≡ [ byte ] = single new byte known.ranges-returned-buf.buf-length known.element-buf.is in
+    let got = subst
+      (λ result. generics.R-Read.read_exact_gives known.bytes.r [ 0 ] new result known.borrow-read_exact-2.new)
+      known.in_ok-read_exact.is known.read_exact.ensures.value in
+    let more : Steps _ known.args.r.old (front ++ new) known.borrow-read_exact-2.new =
+      one_more front new known.bytes.r steps ([ 0 ], refl, known.ranges-returned-buf.buf-length, got) refl in
+    (front ++ new, rw known.end-r more,
+      (front, ap (λ l. front ++ l) is_one, going, grind, grind,
+        λ short. grind (known.with_byte-bits.ensures.value, unsigned-snoc front byte)))
+
+-- ---- The ends of reading
+
+pub read-to_u64-returns {𝓁} : read-to_u64-returns-goal {𝓁}
+read-to_u64-returns known bytes are =
+    let groups = known.args.groups in
+    u64-result bytes groups known.after-if-count-lt10.value are (elim known.after-if-count-lt10.branch [
+      | inl way ↦ inl (elim way.after-if-count-lt10-2.branch [
+          | inl small ↦ inl small.if-count-lt10.is
+          | inr ten ↦ inr (ten.if-count-eq10.is, ten.if-last-le1.is)
+        ], way.value-is)
+      | inr way ↦ inr (way.if-count-lt10.is, elim way.not-then-count-eq10.branch [
+          | inl other ↦ inl other.if-count-eq10.is
+          | inr ten ↦ inr (ten.if-count-eq10.is, ten.if-last-le1.is)
+        ], way.value-is)
+    ])
+
+pub read-to_i64-returns {𝓁} : read-to_i64-returns-goal {𝓁}
+read-to_i64-returns known bytes are =
+    let groups = known.args.groups in
+    i64-result bytes groups known.if-count-lt10.value are (elim known.if-count-lt10.branch [
+      | inl way ↦
+          let sign : way.if-last-ge64.sign ≡ sign_of groups.count groups.last = elim way.if-last-ge64.branch [
+            | inl high ↦ grind (high.sign.is, high.sign-is)
+            | inr low ↦ grind (low.sign-is)
+          ] in
+          inl (way.if-count-lt10.is, way.value-is ∙ ap Ok (grind (way.cast_signed.ensures.value, sign)))
+      | inr way ↦ elim way.after-if-count-eq10.branch [
+          | inl ten ↦
+              let last : (groups.last ≡ 0) ⊎ (groups.last ≡ 127) = elim ten.after-if-last-eq0.branch [
+                | inl zero_byte ↦ inl zero_byte.if-last-eq0.is
+                | inr full ↦ inr full.if-last-eq127.is
+              ] in
+              inr (inl (ten.if-count-eq10.is, last,
+                way.value-is ∙ ten.value-is ∙ ap Ok (grind (ten.cast_signed-then-last-eq127.ensures.value))))
+          | inr other ↦
+              inr (inr (way.if-count-lt10.is, elim other.not-then-count-eq10.branch [
+                | inl not_ten ↦ inl not_ten.if-count-eq10.is
+                | inr bad ↦ inr (bad.if-count-eq10.is, bad.if-last-eq0.is, bad.if-last-eq127.is)
+              ], way.value-is ∙ other.value-is))
+        ]
+    ])
+
+pub read-unsigned-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → read-unsigned-returns-goal {𝓁}
+read-unsigned-returns generics known =
+    from-groups fits_u64 unsigned generics.R-Read.read_exact_gives known.args.r.old known.args.r.new
+      known.in_ok-groups.field-0 known.to_u64.result
+      (subst (λ result. ReadsGroups generics.R-Read.read_exact_gives known.args.r.old result known.args.r.new)
+        known.in_ok-groups.is known.groups-groups.ensures.value)
+      known.to_u64.ensures.value
+
+pub read-signed-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → read-signed-returns-goal {𝓁}
+read-signed-returns generics known =
+    from-groups fits_i64 numbers.signed generics.R-Read.read_exact_gives known.args.r.old known.args.r.new
+      known.in_ok-groups.field-0 known.to_i64.result
+      (subst (λ result. ReadsGroups generics.R-Read.read_exact_gives known.args.r.old result known.args.r.new)
+        known.in_ok-groups.is known.groups-groups.ensures.value)
+      known.to_i64.ensures.value
+
+pub read-unsigned_from-returns-clause-result {𝓁} : read-unsigned_from-returns-clause-result-goal {𝓁}
+read-unsigned_from-returns-clause-result known =
+    (from-split fits_u64 unsigned known.args.bytes.old.now known.args.bytes.new.now
+      known.in_ok-groups.field-0 known.to_u64.result
+      (subst (λ result. SplitsGroups known.args.bytes.old.now result known.args.bytes.new.now)
+        known.in_ok-groups.is known.groups_from-groups.ensures.value)
+      known.to_u64.ensures.value).0
+
+pub read-unsigned_from-returns-clause-rest {𝓁} : read-unsigned_from-returns-clause-rest-goal {𝓁}
+read-unsigned_from-returns-clause-rest known =
+    (from-split fits_u64 unsigned known.args.bytes.old.now known.args.bytes.new.now
+      known.in_ok-groups.field-0 known.to_u64.result
+      (subst (λ result. SplitsGroups known.args.bytes.old.now result known.args.bytes.new.now)
+        known.in_ok-groups.is known.groups_from-groups.ensures.value)
+      known.to_u64.ensures.value).1
+
+pub read-unsigned_from-returns-in_err-groups-clause-rest {𝓁} :
+    read-unsigned_from-returns-in_err-groups-clause-rest-goal {𝓁}
+read-unsigned_from-returns-in_err-groups-clause-rest known =
+    split-failed known.args.bytes.old.now known.args.bytes.new.now known.in_err-groups.field-0
+      (subst (λ result. SplitsGroups known.args.bytes.old.now result known.args.bytes.new.now)
+        known.in_err-groups.is known.groups_from-groups.ensures.value)
+
+pub read-signed_from-returns-clause-result {𝓁} : read-signed_from-returns-clause-result-goal {𝓁}
+read-signed_from-returns-clause-result known =
+    (from-split fits_i64 numbers.signed known.args.bytes.old.now known.args.bytes.new.now
+      known.in_ok-groups.field-0 known.to_i64.result
+      (subst (λ result. SplitsGroups known.args.bytes.old.now result known.args.bytes.new.now)
+        known.in_ok-groups.is known.groups_from-groups.ensures.value)
+      known.to_i64.ensures.value).0
+
+pub read-signed_from-returns-clause-rest {𝓁} : read-signed_from-returns-clause-rest-goal {𝓁}
+read-signed_from-returns-clause-rest known =
+    (from-split fits_i64 numbers.signed known.args.bytes.old.now known.args.bytes.new.now
+      known.in_ok-groups.field-0 known.to_i64.result
+      (subst (λ result. SplitsGroups known.args.bytes.old.now result known.args.bytes.new.now)
+        known.in_ok-groups.is known.groups_from-groups.ensures.value)
+      known.to_i64.ensures.value).1
+
+pub read-signed_from-returns-in_err-groups-clause-rest {𝓁} : read-signed_from-returns-in_err-groups-clause-rest-goal {𝓁}
+read-signed_from-returns-in_err-groups-clause-rest known =
+    split-failed known.args.bytes.old.now known.args.bytes.new.now known.in_err-groups.field-0
+      (subst (λ result. SplitsGroups known.args.bytes.old.now result known.args.bytes.new.now)
+        known.in_err-groups.is known.groups_from-groups.ensures.value)
+
+-- ---- Slices
+
+pub read-with_byte-returns {𝓁} : read-with_byte-returns-goal {𝓁}
+read-with_byte-returns known short = elim known.if-count-lt10.branch [
+  | inl way ↦
+      let low = way.low_bits_of_byte.result in
+      let is_low : low ≡ known.args.byte % 128 = way.low_bits_of_byte.ensures.value in
+      let joined_up = joined-at known.args.count known.args.bits low short (known.requires short) (rw is_low omega) in
+      way.value-is ∙ joined_up ∙ ap (λ l. (known.args.bits + 128 ^ known.args.count * l) % 2 ^ 64) is_low
+  | inr way ↦ absurd (omega only (short, way.if-count-lt10.is))
+]
+
+pub read-groups_from-bytes-preserved {𝓁} : read-groups_from-bytes-preserved-goal {𝓁}
+read-groups_from-bytes-preserved known =
+    let (within, going, bits) = known.bytes.invariant in
+    let list = known.args.bytes.old.now in
+    let i = known.bytes.i in
+    let byte = known.element-list.value in
+    let next : take (i + 1) list ≡ take i list ++ [ byte ] = take_next list i known.element-list.is in
+    let size : length (take i list) ≡ i = grind (lengths) in
+    let count : known.if-i-lt11.count ≡ min (length (take i list)) 11 = elim known.if-i-lt11.branch [
+      | inl way ↦ grind (way.count-is, size)
+      | inr way ↦ grind (way.count-is, size)
+    ] in
+    (grind,
+      rw (known.i.is, next) (ends-snoc (take i list) byte ∙ grind),
+      λ short. rw (known.i.is, next)
+        (bits-step (take i list) byte known.bytes.bits known.if-i-lt11.count known.with_byte-bits.result count
+          (λ s. bits (rw size at s)) known.with_byte-bits.ensures.value (grind)))
+
+pub read-groups_from-returns-then-last-lt128 {𝓁} : read-groups_from-returns-then-last-lt128-goal {𝓁}
+read-groups_from-returns-then-last-lt128 known =
+    let (within, going, bits) = known.bytes.invariant in
+    let list = known.args.bytes.old.now in
+    let i = known.bytes.i in
+    let byte = known.element-list.value in
+    let next : take (i + 1) list ≡ take i list ++ [ byte ] = take_next list i known.element-list.is in
+    let size : length (take i list) ≡ i = grind (lengths) in
+    let count : known.if-i-lt11.count ≡ min (length (take i list)) 11 = elim known.if-i-lt11.branch [
+      | inl way ↦ grind (way.count-is, size)
+      | inr way ↦ grind (way.count-is, size)
+    ] in
+    let counted : known.if-count-lt11.value ≡ min (suc (length (take i list))) 11 = elim known.if-count-lt11.branch [
+      | inl way ↦ grind (way.value-is, count)
+      | inr way ↦ grind (way.value-is, count)
+    ] in
+    (take (i + 1) list,
+      (take i list, next, going, grind, counted,
+        λ short. let gave = known.with_byte-bits.ensures.value (omega (count, short)) in
+          grind (gave, unsigned-snoc (take i list) byte, bits, count, next)),
+      grind (known.end-bytes, known.split_at-bytes.ensures.rest, known.i.is, take-append-drop (i + 1) list))
+
+pub read-groups_from-returns {𝓁} : read-groups_from-returns-goal {𝓁}
+read-groups_from-returns known =
+    let (within, going, _) = known.bytes.invariant in
+    let list = known.args.bytes.old.now in
+    let all : take known.bytes.i list ≡ list = take_of_length-le list {i = known.bytes.i} (grind) in
+    (rw all at going, grind known.from.ensures.value,
+      grind (known.end-bytes, known.split_at-bytes-2.ensures.rest, drop_of_length-le list {i = known.bytes.i} (grind)))

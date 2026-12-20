@@ -1,0 +1,239 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.leb128.specs.Numbers use
+    IsNumber, ends, fits_i64, fits_u64, is_i64, is_short, low_bits, number, of_i64, of_u64, read, rest, signed,
+    signed_bytes, unsigned, unsigned_bytes
+from Rattle.leb128.types use read-Error
+use Rattle.leb128.types
+from RattleGenerated.Prelude use Err, Ok
+from RattleIntegers.Integer use difference, floor_div, negsuc, pos, ℤ, ◌-ℤ◌
+from native.Bool use leb, ltb
+from native.List use drop, drop_left, length, length-append
+from Rattle.leb128.specs.Streams use Puts, WritesBytes
+from Rattle.std.specs.System.Io.Memory use AppendsAll
+from Rattle.std.specs.System.Io.Streams use Answer, Steps, no_step, one_more
+from RattleIntegers.Proofs.Integer use integers
+from native.Nat use pow-succ'
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Which bytes make a number
+
+-- Bytes that don't end, and then one that does, are a number, whatever follows.
+pub number-cut : (front : List ℕ) (last : ℕ) (after : List ℕ) → ends front ≡ false → last < 128
+    → (ends (front ++ last ∷ after) ≡ true) × (number (front ++ last ∷ after) ≡ front ++ [ last ])
+number-cut [] last after _ small =
+    let is : ltb last 128 ≡ true = grind only small in rw is (refl, refl)
+number-cut (byte ∷ front) last after going small =
+    go (ltb byte 128) refl going (λ more. number-cut front last after more small)
+  where
+    go : (b : Bool) → ltb byte 128 ≡ b → cond b true (ends front) ≡ false
+        → (ends front ≡ false
+          → (ends (front ++ last ∷ after) ≡ true) × (number (front ++ last ∷ after) ≡ front ++ [ last ]))
+        → (cond b true (ends (front ++ last ∷ after)) ≡ true)
+          × (byte ∷ cond b [] (number (front ++ last ∷ after)) ≡ byte ∷ front ++ [ last ])
+    go true _ clash _ = absurd (cc only clash)
+    go false _ more next = let it = next more in (it.0, ap (λ l. byte ∷ l) it.1)
+
+pub number-all : (bytes : List ℕ) → ends bytes ≡ false → number bytes ≡ bytes
+number-all [] _ = refl
+number-all (byte ∷ more) going = go (ltb byte 128) refl going (number-all more)
+  where
+    go : (b : Bool) → ltb byte 128 ≡ b → cond b true (ends more) ≡ false
+        → (ends more ≡ false → number more ≡ more)
+        → byte ∷ cond b [] (number more) ≡ byte ∷ more
+    go true _ clash _ = absurd (cc only clash)
+    go false _ left next = ap (λ l. byte ∷ l) (next left)
+
+-- A number is found again at the front of any bytes.
+pub number-append : (bytes after : List ℕ) → IsNumber bytes
+    → (ends (bytes ++ after) ≡ true) × (number (bytes ++ after) ≡ bytes)
+number-append [] _ is = absurd (cc only (is.0))
+number-append (byte ∷ more) after is = go (ltb byte 128) refl is.0 is.1 (number-append more after)
+  where
+    go : (b : Bool) → ltb byte 128 ≡ b → cond b true (ends more) ≡ true
+        → byte ∷ cond b [] (number more) ≡ byte ∷ more
+        → (IsNumber more → (ends (more ++ after) ≡ true) × (number (more ++ after) ≡ more))
+        → (cond b true (ends (more ++ after)) ≡ true)
+          × (byte ∷ cond b [] (number (more ++ after)) ≡ byte ∷ more)
+    go true _ _ same _ = (refl, same)
+    go false _ ended same next = let it = next (ended, cc only same) in (it.0, ap (λ l. byte ∷ l) it.1)
+
+-- ---- What they stand for
+
+pub unsigned-append : (front back : List ℕ)
+    → unsigned (front ++ back) ≡ unsigned front + 128 ^ length front * unsigned back
+unsigned-append [] back = omega
+unsigned-append (byte ∷ front) back =
+    let next = pow-succ' 128 (length front) in
+    let step = unsigned-append front back in grind only (next, step)
+
+pub unsigned-small : (bytes : List ℕ) → unsigned bytes < 128 ^ length bytes
+unsigned-small [] = omega
+unsigned-small (byte ∷ more) =
+    let next = pow-succ' 128 (length more) in
+    let step = unsigned-small more in grind only (next, step)
+
+-- ---- Reading undoes writing
+
+pub unsigned_bytes-number : (more n : ℕ) → n < 128 ^ suc more → IsNumber (unsigned_bytes more n)
+unsigned_bytes-number zero n small = let is : ltb n 128 ≡ true = grind only small in rw is (refl, refl)
+unsigned_bytes-number (suc more) n small =
+    let next = pow-succ' 128 (suc more) in
+    go (ltb n 128) refl (unsigned_bytes-number more (n / 128) (omega (next, small)))
+  where
+    go : (b : Bool) → ltb n 128 ≡ b → IsNumber (unsigned_bytes more (n / 128))
+        → IsNumber (cond b [ n ] ((128 + n % 128) ∷ unsigned_bytes more (n / 128)))
+    go true is _ = rw is (refl, refl)
+    go false _ it =
+        let large : ltb (128 + n % 128) 128 ≡ false = grind only in
+          rw large (it.0, ap (λ l. (128 + n % 128) ∷ l) it.1)
+
+pub unsigned-unsigned_bytes : (more n : ℕ) → n < 128 ^ suc more → unsigned (unsigned_bytes more n) ≡ n
+unsigned-unsigned_bytes zero n small = omega
+unsigned-unsigned_bytes (suc more) n small =
+    let next = pow-succ' 128 (suc more) in
+    go (ltb n 128) refl (unsigned-unsigned_bytes more (n / 128) (omega (next, small)))
+  where
+    go : (b : Bool) → ltb n 128 ≡ b → unsigned (unsigned_bytes more (n / 128)) ≡ n / 128
+        → unsigned (cond b [ n ] ((128 + n % 128) ∷ unsigned_bytes more (n / 128))) ≡ n
+    go true is _ = let fits : n < 128 = grind only is in omega only fits
+    go false _ step = omega only step
+
+pub length-unsigned_bytes : (more n : ℕ) → length (unsigned_bytes more n) ≤ suc more
+length-unsigned_bytes zero n = omega
+length-unsigned_bytes (suc more) n = go (ltb n 128) (length-unsigned_bytes more (n / 128))
+  where
+    go : (b : Bool) → length (unsigned_bytes more (n / 128)) ≤ suc more
+        → length (cond b [ n ] ((128 + n % 128) ∷ unsigned_bytes more (n / 128))) ≤ suc (suc more)
+    go true _ = omega
+    go false step = omega
+
+-- ---- Signed numbers
+
+small_last : (y : ℤ) → IsNumber [ low_bits y ]
+small_last (pos m) = let is : ltb (m % 128) 128 ≡ true = grind only in rw is (refl, refl)
+small_last (negsuc m) = let is : ltb (127 - m % 128) 128 ≡ true = grind only in rw is (refl, refl)
+
+-- Each signed encoding ends with its last byte, whatever the number.
+pub signed_bytes-number : (more : ℕ) (x : ℤ) → IsNumber (signed_bytes more x)
+signed_bytes-number zero x = small_last x
+signed_bytes-number (suc more) x = go (is_short x) refl (small_last x) (signed_bytes-number more (floor_div x 128))
+  where
+    go : (b : Bool) → is_short x ≡ b → IsNumber [ low_bits x ] → IsNumber (signed_bytes more (floor_div x 128))
+        → IsNumber (signed_bytes (suc more) x)
+    go true is first _ = rw is first
+    go false is _ next =
+        let big : ltb (128 + low_bits x) 128 ≡ false = low_big x in
+        rw (is, big) (next.0, ap (λ l. (128 + low_bits x) ∷ l) next.1)
+      where
+        low_big : (y : ℤ) → ltb (128 + low_bits y) 128 ≡ false
+        low_big (pos m) = grind only
+        low_big (negsuc m) = grind only
+
+-- A number of at least 0 is written as its digits, and stops while the sign bit is clear.
+pub signed-pos : (more m : ℕ) → m < 64 * 128 ^ more
+    → (j : ℕ) × (length (signed_bytes more (pos m)) ≡ suc j) × (j ≤ more)
+      × (unsigned (signed_bytes more (pos m)) ≡ m) × (m < 64 * 128 ^ j)
+signed-pos zero m small = (0, refl, omega, omega, omega)
+signed-pos (suc more) m small = go (ltb m 64) refl (signed-pos more (m / 128))
+  where
+    go : (b : Bool) → ltb m 64 ≡ b
+        → (m / 128 < 64 * 128 ^ more
+          → (j : ℕ) × (length (signed_bytes more (pos (m / 128))) ≡ suc j) × (j ≤ more)
+            × (unsigned (signed_bytes more (pos (m / 128))) ≡ m / 128) × (m / 128 < 64 * 128 ^ j))
+        → (j : ℕ) × (length (signed_bytes (suc more) (pos m)) ≡ suc j) × (j ≤ suc more)
+          × (unsigned (signed_bytes (suc more) (pos m)) ≡ m) × (m < 64 * 128 ^ j)
+    go true is _ = let short : m < 64 = grind only is in (0, rw is refl, omega, rw is omega, omega)
+    go false is next =
+        let step = pow-succ' 128 more in
+        let (j, len, le, val, bound) = next (omega (step, small)) in
+        let down : floor_div (pos m) 128 ≡ pos (m / 128) = refl in
+        let big : 64 ≤ m = grind only is in
+        let up = pow-succ' 128 j in
+        (suc j, rw (is, down) (ap suc len), omega, rw (is, down) (omega (val, big)), omega (up, bound))
+
+-- A number below 0 is written as 128 ^ length bytes less its size.
+pub signed-neg : (more m : ℕ) → m < 64 * 128 ^ more
+    → (j : ℕ) × (length (signed_bytes more (negsuc m)) ≡ suc j) × (j ≤ more)
+      × (unsigned (signed_bytes more (negsuc m)) + m + 1 ≡ 128 ^ suc j) × (m < 64 * 128 ^ j)
+signed-neg zero m small = (0, refl, omega, omega, omega)
+signed-neg (suc more) m small = go (ltb m 64) refl (signed-neg more (m / 128))
+  where
+    go : (b : Bool) → ltb m 64 ≡ b
+        → (m / 128 < 64 * 128 ^ more
+          → (j : ℕ) × (length (signed_bytes more (negsuc (m / 128))) ≡ suc j) × (j ≤ more)
+            × (unsigned (signed_bytes more (negsuc (m / 128))) + m / 128 + 1 ≡ 128 ^ suc j)
+            × (m / 128 < 64 * 128 ^ j))
+        → (j : ℕ) × (length (signed_bytes (suc more) (negsuc m)) ≡ suc j) × (j ≤ suc more)
+          × (unsigned (signed_bytes (suc more) (negsuc m)) + m + 1 ≡ 128 ^ suc j) × (m < 64 * 128 ^ j)
+    go true is _ = let short : m < 64 = grind only is in (0, rw is refl, omega, rw is omega, omega)
+    go false is next =
+        let step = pow-succ' 128 more in
+        let (j, len, le, val, bound) = next (omega (step, small)) in
+        let down : floor_div (negsuc m) 128 ≡ negsuc (m / 128) = refl in
+        let big : 64 ≤ m = grind only is in
+        let up = pow-succ' 128 j in
+        let upper = pow-succ' 128 (suc j) in
+        (suc j, rw (is, down) (ap suc len), omega, rw (is, down) (omega (val, big, upper)), omega (up, bound))
+
+-- ---- Writing and then reading gives the number back
+
+pub of_u64-read : (n : ℕ) → n < 2 ^ 64 → (after : List ℕ)
+    → (read fits_u64 unsigned (of_u64 n ++ after) ≡ Ok n) × (rest (of_u64 n ++ after) ≡ after)
+of_u64-read n small after =
+    let bytes = of_u64 n in
+    let found = number-append bytes after (unsigned_bytes-number 9 n omega) in
+    let value : unsigned bytes ≡ n = unsigned-unsigned_bytes 9 n omega in
+    let short = length-unsigned_bytes 9 n in
+    let fits : fits_u64 bytes ≡ true = grind (value, short) in
+    (rw (found.0, found.1, fits, value) refl, rw found.1 (drop_left bytes after))
+
+pub of_i64-read : (x : ℤ) → is_i64 x ≡ true → (after : List ℕ)
+    → (read fits_i64 signed (of_i64 x ++ after) ≡ Ok x) × (rest (of_i64 x ++ after) ≡ after)
+of_i64-read x fits_x after =
+    let bytes = of_i64 x in
+    let found = number-append bytes after (signed_bytes-number 9 x) in
+    let value : signed bytes ≡ x = signed-of_i64 x fits_x in
+    let short : length bytes ≤ 10 = length-of_i64 x fits_x in
+    let fits : fits_i64 bytes ≡ true = rw value (grind (short, fits_x)) in
+    (rw (found.0, found.1, fits, value) refl, rw found.1 (drop_left bytes after))
+  where
+    signed-of_i64 : (y : ℤ) → is_i64 y ≡ true → signed (of_i64 y) ≡ y
+    signed-of_i64 (pos m) fit =
+        let (j, len, _, val, bound) = signed-pos 9 m (grind only fit) in
+        let up = pow-succ' 128 j in
+        let lower : ltb (2 * m) (128 ^ suc j) ≡ true = grind (up, bound) in
+        rw (len, val, lower) refl
+    signed-of_i64 (negsuc m) fit =
+        let (j, len, _, val, bound) = signed-neg 9 m (grind only fit) in
+        let up = pow-succ' 128 j in
+        let v = unsigned (of_i64 (negsuc m)) in
+        let higher : ltb (2 * v) (128 ^ suc j) ≡ false = grind (up, bound, val) in
+        let back : pos v -ℤ pos (128 ^ suc j) ≡ negsuc m = grind (integers, val) in
+        rw (len, higher) back
+    length-of_i64 : (y : ℤ) → is_i64 y ≡ true → length (of_i64 y) ≤ 10
+    length-of_i64 (pos m) fit = let (j, len, le, _, _) = signed-pos 9 m (grind only fit) in omega (len, le)
+    length-of_i64 (negsuc m) fit = let (j, len, le, _, _) = signed-neg 9 m (grind only fit) in omega (len, le)
+
+-- ---- Writing into a `Vec`
+
+appended : {before bytes after : List ℕ} → Steps (Puts AppendsAll) before bytes after → after ≡ before ++ bytes
+appended {before} no_step = sym (append-nil before)
+appended {before} (one_more so_far more middle steps (_, (_, is)) whole) =
+    let earlier = appended steps in
+    is ∙ rw (earlier, whole) (append_assoc before so_far more)
+
+-- Every byte is appended, and the count is how many.
+pub vec-written : (bytes before after : List ℕ) (result : Answer ℕ)
+    → WritesBytes AppendsAll bytes before result after
+    → (result ≡ Ok (length bytes)) × (after ≡ before ++ bytes)
+vec-written bytes before after (Ok count) (steps, counted) = (ap Ok counted, appended steps)
+vec-written bytes before after (Err error) (_, _, _, _, _, _, (clash, _)) = absurd (cc only clash)
+

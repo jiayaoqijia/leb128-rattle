@@ -1,0 +1,83 @@
+// Copyright 2026 The leb128-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writing numbers. The bytes are the fewest that stand for them.
+
+use crate::{CONTINUATION_BIT, low_bits_of_u64};
+use std::io;
+
+/// Writes an unsigned number, one byte at a time, and returns how many bytes that was.
+///
+/// If the writer fails, then it has the bytes before.
+pub fn unsigned<W: io::Write>(w: &mut W, mut val: u64) -> Result<usize, io::Error>
+    ensures { specs.streams.WritesBytes W-Write.write_all_gives (specs.of_u64 val) w.old result w.new }
+    total_if { (it : _) (buffer : _) → W-Write.write_all-total_if this-call it buffer }
+    panics_only_if { (it : _) × (buffer : _) × W-Write.write_all-allows this-call it buffer panic }
+{
+    let mut bytes_written = 0;
+    'bytes: loop {
+        let mut byte = low_bits_of_u64(val);
+        val >>= 7;
+        if val != 0 {
+            byte |= CONTINUATION_BIT;
+        }
+        w.write_all(&[byte])?;
+        bytes_written += 1;
+        if val == 0 {
+            return Ok(bytes_written);
+        }
+    }
+}
+
+/// How many bytes `unsigned` writes.
+#[inline]
+pub fn unsigned_len(mut val: u64) -> usize
+    ensures { result ≡ length (specs.of_u64 val) }
+{
+    let mut bytes_needed = 0;
+    'bytes: loop {
+        bytes_needed += 1;
+        val >>= 7;
+        if val == 0 {
+            return bytes_needed;
+        }
+    }
+}
+
+/// Writes a signed number. The rest is as for `unsigned`.
+pub fn signed<W: io::Write>(w: &mut W, mut val: i64) -> Result<usize, io::Error>
+    ensures { specs.streams.WritesBytes W-Write.write_all_gives (specs.of_i64 val) w.old result w.new }
+    total_if { (it : _) (buffer : _) → W-Write.write_all-total_if this-call it buffer }
+    panics_only_if { (it : _) × (buffer : _) × W-Write.write_all-allows this-call it buffer panic }
+{
+    let mut bytes_written = 0;
+    'bytes: loop {
+        let mut byte = low_bits_of_u64(val.cast_unsigned());
+        // The last byte also has the sign.
+        let is_last = val >= -64 && val < 64;
+        if !is_last {
+            byte |= CONTINUATION_BIT;
+        }
+        val >>= 7;
+        w.write_all(&[byte])?;
+        bytes_written += 1;
+        if is_last {
+            return Ok(bytes_written);
+        }
+    }
+}
+
+/// How many bytes `signed` writes.
+#[inline]
+pub fn signed_len(mut val: i64) -> usize
+    ensures { result ≡ length (specs.of_i64 val) }
+{
+    let mut bytes_needed = 0;
+    'bytes: loop {
+        bytes_needed += 1;
+        if val >= -64 && val < 64 {
+            return bytes_needed;
+        }
+        val >>= 7;
+    }
+}

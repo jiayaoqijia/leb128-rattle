@@ -1,0 +1,100 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a LEB128 number is: which bytes make one, what they stand for, and which bytes are written for a number.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.leb128.types use read-Error
+use Rattle.leb128.types
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use floor_div, negsuc, pos, ℤ, ◌-ℤ◌
+from native.Bool use leb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- ---- Which bytes make a number
+
+-- A byte below 128 is the last one. `ends` says whether there is one.
+abbrev pub ends : List ℕ → Bool
+ends [] = false
+ends (byte ∷ rest) = cond (ltb byte 128) true (ends rest)
+
+-- The bytes up to the last one of the first number, or all if it doesn't end.
+abbrev pub number : List ℕ → List ℕ
+number [] = []
+number (byte ∷ rest) = byte ∷ cond (ltb byte 128) [] (number rest)
+
+-- The bytes are one number, with nothing after it.
+abbrev pub IsNumber : List ℕ → Type 0
+IsNumber bytes = (ends bytes ≡ true) × (number bytes ≡ bytes)
+
+-- ---- What they stand for
+
+-- Each byte has seven bits of the number, and the lowest come first.
+abbrev pub unsigned : List ℕ → ℕ
+unsigned [] = 0
+unsigned (byte ∷ rest) = byte % 128 + 128 * unsigned rest
+
+-- A number of `groups` groups of seven bits, in two's complement: if the highest bit is set, it is negative.
+abbrev pub twos_complement : (value groups : ℕ) → ℤ
+twos_complement value groups =
+    cond (ltb (2 * value) (128 ^ groups)) (pos value) (pos value -ℤ pos (128 ^ groups))
+
+-- The same bits in two's complement
+abbrev pub signed : List ℕ → ℤ
+signed bytes = twos_complement (unsigned bytes) (length bytes)
+
+-- At most ten bytes are read, even if more of them stand for a small number.
+abbrev pub fits_u64 : List ℕ → Bool
+fits_u64 bytes = leb (length bytes) 10 && ltb (unsigned bytes) (2 ^ 64)
+
+abbrev pub is_i64 : ℤ → Bool
+is_i64 (pos m) = ltb m (2 ^ 63)
+is_i64 (negsuc m) = ltb m (2 ^ 63)
+
+abbrev pub fits_i64 : List ℕ → Bool
+fits_i64 bytes = leb (length bytes) 10 && is_i64 (signed bytes)
+
+-- ---- Reading from a list of bytes
+
+-- The result, if `fits` and `value` are those of the type. The error 0 stands for the end of the input.
+abbrev pub read : {A : Type 0} → (List ℕ → Bool) → (List ℕ → A) → List ℕ → Result A read-Error
+read fits value bytes =
+    cond (ends bytes)
+      (cond (fits (number bytes)) (Ok (value (number bytes))) (Err types.read-Error.Overflow))
+      (Err (types.read-Error.IoError 0))
+
+-- What is left to read then, also after an error
+abbrev pub rest : List ℕ → List ℕ
+rest bytes = drop (length (number bytes)) bytes
+
+-- ---- Writing
+
+-- Up to `more` bytes and then the last one
+abbrev pub unsigned_bytes : (more : ℕ) → ℕ → List ℕ
+unsigned_bytes zero n = [ n ]
+unsigned_bytes (suc more) n = cond (ltb n 128) [ n ] ((128 + n % 128) ∷ unsigned_bytes more (n / 128))
+
+-- The lowest seven bits in two's complement, where `negsuc m` is -1 - m
+abbrev pub low_bits : ℤ → ℕ
+low_bits (pos m) = m % 128
+low_bits (negsuc m) = 127 - m % 128
+
+-- At least -64, and below 64
+abbrev pub is_short : ℤ → Bool
+is_short (pos m) = ltb m 64
+is_short (negsuc m) = ltb m 64
+
+abbrev pub signed_bytes : (more : ℕ) → ℤ → List ℕ
+signed_bytes zero n = [ low_bits n ]
+signed_bytes (suc more) n =
+    cond (is_short n) [ low_bits n ] ((128 + low_bits n) ∷ signed_bytes more (floor_div n 128))
+
+-- 64 bits need at most ten bytes.
+abbrev pub of_u64 : ℕ → List ℕ
+of_u64 = unsigned_bytes 9
+
+abbrev pub of_i64 : ℤ → List ℕ
+of_i64 = signed_bytes 9

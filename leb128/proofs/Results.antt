@@ -1,0 +1,161 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- From the groups that were read to what the public functions promise.
+
+from Prim.Native.Nat use bit_or, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.leb128.crate.proofs.Groups use i64-short, i64-ten, last-split, no-wrap, sign_of, u64-at, u64_fits
+from Rattle.leb128.specs.Groups use AreGroups, ReadsGroups, SplitsGroups
+from Rattle.leb128.specs.Lemmas use number-all, number-append, number-cut, unsigned-small
+from Rattle.leb128.specs.Numbers use
+    IsNumber, ends, fits_i64, fits_u64, is_i64, number, read, rest, twos_complement, unsigned
+use Rattle.leb128.specs.Numbers as numbers
+from Rattle.leb128.specs.Streams use Gets, ReadsNumber
+from Rattle.leb128.types use read-Error, read-Groups
+use Rattle.leb128.types
+from Rattle.std.specs.System.Io.Streams use Reading, Steps
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use ℤ
+from native.Bool use leb, ltb
+from native.List use drop, drop-length, drop_left, length, length-append
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Groups that were read are one number.
+pub groups-number : (bytes : List ℕ) (groups : read-Groups) → AreGroups bytes groups → IsNumber bytes
+groups-number bytes groups (front, is, going, small, _, _) =
+    let it = number-cut front groups.last [] going small in
+    rw is (it.0, it.1)
+
+mod _ {A : Type 0} (fits : List ℕ → Bool) (value : List ℕ → A) where
+  by_fit : (bytes : List ℕ) (final : Result A read-Error) (b : Bool) → fits bytes ≡ b
+      → final ≡ cond b (Ok (value bytes)) (Err types.read-Error.Overflow)
+      → ((n : A) → final ≡ Ok n → (fits bytes ≡ true) × (n ≡ value bytes))
+        × (final ≡ Err types.read-Error.Overflow → fits bytes ≡ false)
+        × ((error : ℕ) → final ≡ Err (types.read-Error.IoError error) → ⊥)
+  by_fit bytes final true is same =
+      (λ n got. (is, cc only (same, got)), λ clash. absurd (cc only (same, clash)), λ _ clash. cc only (same, clash))
+  by_fit bytes final false is same =
+      (λ _ clash. absurd (cc only (same, clash)), λ _. is, λ _ clash. cc only (same, clash))
+
+  number_read : {S : Type 0} (reads : Reading S (Unit {0})) (before after : S) (bytes : List ℕ)
+      → Steps (Gets reads) before bytes after → IsNumber bytes
+      → (final : Result A read-Error)
+      → ((n : A) → final ≡ Ok n → (fits bytes ≡ true) × (n ≡ value bytes))
+        × (final ≡ Err types.read-Error.Overflow → fits bytes ≡ false)
+        × ((error : ℕ) → final ≡ Err (types.read-Error.IoError error) → ⊥)
+      → ReadsNumber reads fits value before final after
+  number_read reads before after bytes steps is (Ok n) cases = let it = cases.0 n refl in (bytes, steps, is, it.0, it.1)
+  number_read reads before after bytes steps is (Err types.read-Error.Overflow) cases = (bytes, steps, is, cases.1 refl)
+  number_read reads before after bytes steps is (Err (types.read-Error.IoError error)) cases =
+      absurd (cases.2 error refl)
+
+  -- For any reader
+  pub from-groups : {S : Type 0} (reads : Reading S (Unit {0})) (before after : S) (groups : read-Groups)
+      (final : Result A read-Error)
+      → ReadsGroups reads before (Ok groups) after
+      → ((bytes : List ℕ) → AreGroups bytes groups
+        → final ≡ cond (fits bytes) (Ok (value bytes)) (Err types.read-Error.Overflow))
+      → ReadsNumber reads fits value before final after
+  from-groups reads before after groups final (bytes, steps, are) gives =
+      number_read reads before after bytes steps (groups-number bytes groups are) final
+        (by_fit bytes final (fits bytes) refl (gives bytes are))
+
+  -- For a slice
+  pub from-split : (old new : List ℕ) (groups : read-Groups) (final : Result A read-Error)
+      → SplitsGroups old (Ok groups) new
+      → ((bytes : List ℕ) → AreGroups bytes groups
+        → final ≡ cond (fits bytes) (Ok (value bytes)) (Err types.read-Error.Overflow))
+      → (final ≡ read fits value old) × (new ≡ rest old)
+  from-split old new groups final (bytes, are, split) gives =
+      let found = number-append bytes new (groups-number bytes groups are) in
+      let at_front : (ends old ≡ true) × (number old ≡ bytes) = rw split found in
+      (gives bytes are ∙ sym (rw (at_front.0, at_front.1) refl),
+        sym (rw (at_front.1, split) (drop_left bytes new)))
+
+pub split-failed : (old new : List ℕ) (error : read-Error) → SplitsGroups old (Err error) new → new ≡ rest old
+split-failed old new (types.read-Error.IoError _) (going, _, empty) =
+    rw (empty, number-all old going) (sym (drop-length old))
+split-failed old new types.read-Error.Overflow never = absurd never
+
+pub split-failed-read : (old new : List ℕ) (error : read-Error) → SplitsGroups old (Err error) new
+    → Err error ≡ read fits_u64 unsigned old
+split-failed-read old new (types.read-Error.IoError e) (going, zero_error, _) =
+    rw (going, zero_error) refl
+split-failed-read old new types.read-Error.Overflow never = absurd never
+
+-- ---- What `to_u64` and `to_i64` decide
+
+pub u64-result : (bytes : List ℕ) (groups : read-Groups) (result : Result ℕ read-Error)
+    → AreGroups bytes groups
+    → (((groups.count < 10) ⊎ ((groups.count ≡ 10) × (groups.last ≤ 1))) × (result ≡ Ok groups.bits))
+      ⊎ ((10 ≤ groups.count) × (¬ (groups.count ≡ 10) ⊎ ((groups.count ≡ 10) × (1 < groups.last)))
+          × (result ≡ Err types.read-Error.Overflow))
+    → result ≡ cond (fits_u64 bytes) (Ok (unsigned bytes)) (Err types.read-Error.Overflow)
+u64-result bytes groups result (front, is, going, small, counted, bits) which =
+    let k = length front in
+    let (whole, low, longer) = last-split front groups.last small in
+    let at = u64-at k (unsigned front) groups.last low small in
+    let unfolded : fits_u64 bytes ≡ leb (suc k) 10 && ltb (unsigned front + 128 ^ k * groups.last) (2 ^ 64) =
+      rw (is, whole, longer) refl in
+    let value : unsigned bytes ≡ unsigned front + 128 ^ k * groups.last = rw is whole in
+    elim which [
+      | inl (fit, got) ↦
+          let tested : u64_fits k groups.last ≡ true = elim fit [
+            | inl short ↦ let less : k < 9 = omega in grind_qf only less
+            | inr (ten, one) ↦ let nine : k ≡ 9 = omega in rw nine (grind_qf only one)
+          ] in
+          let yes = at.0 tested in
+          let short : k < 10 = grind_qf only (yes.0) in
+          rw (got, unfolded, yes.0, value) (ap Ok (bits short ∙ rw value yes.1))
+      | inr (long, why, got) ↦
+          let tested : u64_fits k groups.last ≡ false = elim why [
+            | inl not_ten ↦ let far : 10 ≤ k = omega in grind_qf only far
+            | inr (ten, big) ↦ let nine : k ≡ 9 = omega in rw nine (grind_qf only big)
+          ] in
+          let no = at.1 tested in
+          rw (got, unfolded, no) refl
+    ]
+
+pub i64-result : (bytes : List ℕ) (groups : read-Groups) (result : Result ℤ read-Error)
+    → AreGroups bytes groups
+    → ((groups.count < 10) × (result ≡ Ok (signed 64 (bit_or groups.bits (sign_of groups.count groups.last)))))
+      ⊎ ((groups.count ≡ 10) × ((groups.last ≡ 0) ⊎ (groups.last ≡ 127)) × (result ≡ Ok (signed 64 groups.bits)))
+      ⊎ ((10 ≤ groups.count)
+          × (¬ (groups.count ≡ 10) ⊎ ((groups.count ≡ 10) × ¬ (groups.last ≡ 0) × ¬ (groups.last ≡ 127)))
+          × (result ≡ Err types.read-Error.Overflow))
+    → result ≡ cond (fits_i64 bytes) (Ok (numbers.signed bytes)) (Err types.read-Error.Overflow)
+i64-result bytes groups result (front, is, going, small, counted, bits) which =
+    let k = length front in
+    let (whole, low, longer) = last-split front groups.last small in
+    let u = unsigned front + 128 ^ k * groups.last in
+    let value : unsigned bytes ≡ u = rw is whole in
+    let size : length bytes ≡ suc k = rw is longer in
+    let unfolded : fits_i64 bytes ≡ leb (suc k) 10 && is_i64 (twos_complement u (suc k)) =
+      rw (value, size) refl in
+    let meaning : numbers.signed bytes ≡ twos_complement u (suc k) = rw (value, size) refl in
+    let below : u < 128 ^ suc k = rw (← value, ← size) (unsigned-small bytes) in
+    elim which [
+      | inl (short, got) ↦
+          let k_is : groups.count ≡ suc k = omega in
+          let at = i64-short k (unsigned front) groups.last (omega) low small in
+          let exact : groups.bits ≡ u = bits omega ∙ ap (λ n. n % 2 ^ 64) value ∙ no-wrap k u omega below in
+          rw (got, unfolded, at.0, meaning, k_is, exact) (ap Ok at.1)
+      | inr (inl (ten, which_last, got)) ↦
+          let k_is : k ≡ 9 = omega in
+          let at = i64-ten k (unsigned front) groups.last k_is low small in
+          let ok = at.0 which_last in
+          let exact : groups.bits ≡ u % 2 ^ 64 = bits omega ∙ ap (λ n. n % 2 ^ 64) value in
+          rw (got, unfolded, ok.0, meaning, exact) (ap Ok ok.1)
+      | inr (inr (long, why, got)) ↦
+          let fails : fits_i64 bytes ≡ false = elim why [
+            | inl not_ten ↦ let far : 10 ≤ k = omega in rw unfolded (grind_qf only far)
+            | inr (ten, not_zero, not_full) ↦
+                let k_is : k ≡ 9 = omega in
+                rw unfolded ((i64-ten k (unsigned front) groups.last k_is low small).1 not_zero not_full)
+          ] in
+          rw (got, fails) refl
+    ]

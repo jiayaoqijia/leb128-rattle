@@ -1,0 +1,39 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use ℕ
+from Rattle.example.crate.needs use round_trip-returns-goal, round_trip_signed-returns-goal
+from Rattle.leb128.specs use fits_i64, fits_u64, of_i64, of_u64, read, signed, unsigned
+from Rattle.leb128.specs.Lemmas use of_i64-read, of_u64-read, vec-written
+from RattleGenerated.Prelude use Ok
+from RattleIntegers.Proofs.Integer use integers
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- What the `Vec` holds after one number was written into it.
+pub round_trip-returns {𝓁} : round_trip-returns-goal {𝓁}
+round_trip-returns known =
+    let n = known.args.n in
+    let written = vec-written (of_u64 n) known.new-buf.result known.borrow-unsigned.new known.unsigned.result
+      known.unsigned.ensures.value in
+    let held : known.as_slice-bytes.result.now ≡ of_u64 n ++ [] =
+      known.as_slice-bytes.ensures.value ∙ written.1 ∙ ap (λ l. l ++ of_u64 n) known.new-buf.ensures.value
+        ∙ sym (append-nil (of_u64 n)) in
+    known.unsigned_from.ensures.result ∙ ap (read fits_u64 unsigned) held ∙ (of_u64-read n known.ranges.n []).0
+
+pub round_trip_signed-returns {𝓁} : round_trip_signed-returns-goal {𝓁}
+round_trip_signed-returns known =
+    let n = known.args.n in
+    let written = vec-written (of_i64 n) known.new-buf.result known.borrow-signed.new known.signed.result
+      known.signed.ensures.value in
+    let held : known.as_slice-bytes.result.now ≡ of_i64 n ++ [] =
+      known.as_slice-bytes.ensures.value ∙ written.1 ∙ ap (λ l. l ++ of_i64 n) known.new-buf.ensures.value
+        ∙ sym (append-nil (of_i64 n)) in
+    known.signed_from.ensures.result ∙ ap (read fits_i64 signed) held
+      ∙ (of_i64-read n (grind (integers, known.ranges.n)) []).0

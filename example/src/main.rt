@@ -1,0 +1,70 @@
+// Copyright 2026 The leb128-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writes numbers in LEB128 and reads them back, and proves that a function which does so gives the number again.
+
+#![targets("x86_64-linux")]
+
+use leb128::read::Error;
+
+/// Writes `n` into a new `Vec`, and reads it back from there. The contract says that the number comes back.
+#[total]
+pub fn round_trip(n: u64) -> Result<u64, Error>
+    ensures { result ≡ Ok n }
+{
+    let mut buf: Vec<u8> = Vec::new();
+    match leb128::write::unsigned(&mut buf, n) {
+        Ok(_) => {}
+        Err(e) => return Err(Error::IoError(e)),
+    }
+    let mut bytes: &[u8] = buf.as_slice();
+    leb128::read::unsigned_from(&mut bytes)
+}
+
+/// The same for a signed number.
+#[total]
+pub fn round_trip_signed(n: i64) -> Result<i64, Error>
+    ensures { result ≡ Ok n }
+{
+    let mut buf: Vec<u8> = Vec::new();
+    match leb128::write::signed(&mut buf, n) {
+        Ok(_) => {}
+        Err(e) => return Err(Error::IoError(e)),
+    }
+    let mut bytes: &[u8] = buf.as_slice();
+    leb128::read::signed_from(&mut bytes)
+}
+
+#[unconfined]
+fn main() {
+    // Write to anything that implements `std::io::Write`.
+    let mut buf = Vec::new();
+    assert!(leb128::write::unsigned(&mut buf, 624485).unwrap() == 3);
+    assert!(buf == vec![0xe5, 0x8e, 0x26]);
+    assert!(leb128::write::signed(&mut buf, -123456).unwrap() == 3);
+    assert!(buf == vec![0xe5, 0x8e, 0x26, 0xc0, 0xbb, 0x78]);
+
+    // Read from anything that implements `std::io::Read`.
+    let mut readable: &[u8] = buf.as_slice();
+    assert!(leb128::read::unsigned(&mut readable).unwrap() == 624485);
+    assert!(leb128::read::signed(&mut readable).unwrap() == -123456);
+
+    // Too large for 64 bits, and cut short.
+    let mut large: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
+    match leb128::read::unsigned(&mut large) {
+        Err(Error::Overflow) => println!("overflow"),
+        _ => panic!("should overflow"),
+    }
+    let mut short: &[u8] = &[0x80, 0x80];
+    match leb128::read::unsigned_from(&mut short) {
+        Err(error) => println!("{}", error),
+        Ok(_) => panic!("should end early"),
+    }
+
+    for n in [0, 1, 127, 128, 300, u64::MAX] {
+        println!("{} comes back as {}", n, round_trip(n).unwrap());
+    }
+    for n in [0, -1, 63, -64, 64, -65, i64::MIN, i64::MAX] {
+        println!("{} comes back as {}", n, round_trip_signed(n).unwrap());
+    }
+}

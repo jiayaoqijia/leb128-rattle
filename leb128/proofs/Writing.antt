@@ -1,0 +1,249 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for `write`.
+from RattleGenerated.Prelude use ThisTarget
+mod Writing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.leb128.crate.needs use
+    write-signed-bytes-init-goal, write-signed-bytes-preserved-goal, write-signed-returns-in_err-write_all-goal,
+    write-signed-returns-then-is_last-goal, write-signed-write_all-allowed-goal, write-signed_len-bytes-init-goal,
+    write-signed_len-bytes-preserved-goal, write-unsigned-bytes-init-goal, write-unsigned-bytes-preserved-goal,
+    write-unsigned-returns-in_err-write_all-goal, write-unsigned-returns-then-val-eq0-goal,
+    write-unsigned-write_all-allowed-goal, write-unsigned_len-bytes-preserved-goal
+from Rattle.leb128.crate.proofs.Numbers use with-flag
+from Rattle.leb128.crate.proofs.Steps use
+    length-u, low-cast, low-small, s-head, s-last, s-more, short-no, short-yes, size-i64, u-head, u-last, u-more
+from Rattle.leb128.specs.Numbers use is_short, low_bits, of_i64, of_u64, signed_bytes, unsigned_bytes
+from Rattle.std.specs.System.Io.Streams use Steps, no_step, one_more
+from RattleGenerated.Prelude use Err, Ok
+from RattleIntegers.Integer use floor_div, modulo, ℤ
+from RattleIntegers.Proofs.Integer use integers
+from native.List use length, lengths
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Unsigned
+
+pub write-unsigned-bytes-init {𝓁} : write-unsigned-bytes-init-goal {𝓁}
+write-unsigned-bytes-init _ known = ([], 9, no_step, refl, refl, omega, refl)
+
+pub write-unsigned-write_all-allowed {𝓁} : write-unsigned-write_all-allowed-goal {𝓁}
+write-unsigned-write_all-allowed _ _ cause = (_, _, cause)
+
+pub write-unsigned-bytes-preserved {𝓁} : write-unsigned-bytes-preserved-goal {𝓁}
+write-unsigned-bytes-preserved generics known =
+    let (sent, more, steps, written, total, bound, is) = known.bytes.invariant in
+    let n = known.bytes.val in
+    let low : known.low_bits_of_u64-byte.result ≡ n % 128 = known.low_bits_of_u64-byte.ensures.value in
+    let big : 128 ≤ n = grind (known.val.is, known.if-val-eq0.is) in
+    let (m, _, split, smaller) = u-more more n bound big in
+    let byte = known.if-val-ne0.byte in
+    let is_byte : byte ≡ 128 + n % 128 = elim known.if-val-ne0.branch [
+      | inl way ↦ way.byte-is ∙ way.byte.is ∙ rw low (with-flag (n % 128) omega)
+      | inr way ↦ absurd (grind (way.if-val-ne0.is, known.if-val-eq0.is))
+    ] in
+    let put = subst
+      (λ result. generics.W-Write.write_all_gives known.bytes.w [ byte ] result known.borrow-write_all.new)
+      known.in_ok-write_all.is known.write_all.ensures.value in
+    (sent ++ [ byte ], m, one_more sent [ byte ] known.bytes.w steps (refl, put) refl,
+      grind (lengths, known.bytes_written.is), grind (lengths), rw known.val.is smaller,
+      is ∙ rw (split, is_byte, known.val.is) (sym (append_assoc sent [ 128 + n % 128 ] (unsigned_bytes m (n / 128)))))
+
+pub write-unsigned-returns-then-val-eq0 {𝓁} : write-unsigned-returns-then-val-eq0-goal {𝓁}
+write-unsigned-returns-then-val-eq0 generics known =
+    let (sent, more, steps, written, total, bound, is) = known.bytes.invariant in
+    let n = known.bytes.val in
+    let low : known.low_bits_of_u64-byte.result ≡ n % 128 = known.low_bits_of_u64-byte.ensures.value in
+    let less : n < 128 = grind (known.val.is, known.if-val-eq0.is) in
+    let byte = known.if-val-ne0.byte in
+    let is_byte : byte ≡ n = elim known.if-val-ne0.branch [
+      | inl way ↦ absurd (grind (way.if-val-ne0.is, known.if-val-eq0.is))
+      | inr way ↦ way.byte-is ∙ low ∙ omega
+    ] in
+    let put = subst
+      (λ result. generics.W-Write.write_all_gives known.bytes.w [ byte ] result known.borrow-write_all.new)
+      known.in_ok-write_all.is known.write_all.ensures.value in
+    (rw (is, u-last more n less, ← is_byte, known.end-w) (one_more sent [ byte ] known.bytes.w steps (refl, put) refl),
+      rw (is, u-last more n less) (grind (lengths, known.bytes_written.is)))
+
+pub write-unsigned-returns-in_err-write_all {𝓁} : write-unsigned-returns-in_err-write_all-goal {𝓁}
+write-unsigned-returns-in_err-write_all generics known =
+    let (sent, more, steps, written, total, bound, is) = known.bytes.invariant in
+    let n = known.bytes.val in
+    let low : known.low_bits_of_u64-byte.result ≡ n % 128 = known.low_bits_of_u64-byte.ensures.value in
+    let byte = known.if-val-ne0.byte in
+    let which : ((128 ≤ n) × (byte ≡ 128 + n % 128)) ⊎ ((n < 128) × (byte ≡ n)) = elim known.if-val-ne0.branch [
+      | inl way ↦ inl (grind (known.val.is, way.if-val-ne0.is),
+          way.byte-is ∙ way.byte.is ∙ rw low (with-flag (n % 128) omega))
+      | inr way ↦ inr (grind (known.val.is, way.if-val-ne0.is), way.byte-is ∙ low ∙ omega)
+    ] in
+    let (rest, head) = u-head more n byte bound which in
+    let failed = subst
+      (λ result. generics.W-Write.write_all_gives known.bytes.w [ byte ] result known.borrow-write_all.new)
+      known.in_err-write_all.is known.write_all.ensures.value in
+    (sent, byte, rest, known.bytes.w, is ∙ ap (λ l. sent ++ l) head, steps, rw known.end-w failed)
+
+pub write-unsigned_len-bytes-preserved {𝓁} : write-unsigned_len-bytes-preserved-goal {𝓁}
+write-unsigned_len-bytes-preserved known =
+    let (more, total, bound, counted) = known.bytes.invariant in
+    let n = known.bytes.val in
+    let big : 128 ≤ n = grind (known.val.is, known.if-val-eq0.is) in
+    elim (length-u more n bound) [
+      | inl (_, m, more_is, longer, smaller) ↦
+        (m, omega (total, more_is, known.bytes_needed.is), rw known.val.is smaller,
+          grind (counted, longer, known.bytes_needed.is, known.val.is))
+      | inr (less, _) ↦ absurd (omega only (less, big))
+    ]
+
+-- ---- Signed
+
+-- The byte that the loop sends, from the facts of one turn.
+signed-byte : (x : ℤ) (cast low byte : ℕ) (is_last : Bool) → cast ≡ modulo x (2 ^ 64) → low ≡ cast % 128
+    → ((is_last ≡ true) × (is_short x ≡ true)) ⊎ ((is_last ≡ false) × (is_short x ≡ false))
+    → ((is_last ≡ false) × (byte ≡ bit_or low 128)) ⊎ ((is_last ≡ true) × (byte ≡ low))
+    → ((is_short x ≡ false) × (byte ≡ 128 + low_bits x)) ⊎ ((is_short x ≡ true) × (byte ≡ low_bits x))
+signed-byte x cast low byte is_last casted lowered test sent =
+    let low_is : low ≡ low_bits x = lowered ∙ ap (λ c. c % 128) casted ∙ low-cast x in
+    let small : low < 128 = rw low_is (low-small x) in
+    elim test [
+      | inl (yes_last, yes_short) ↦ elim sent [
+          | inl (not_last, _) ↦ absurd (cc only (yes_last, not_last))
+          | inr (_, is) ↦ inr (yes_short, is ∙ low_is)
+        ]
+      | inr (not_last, not_short) ↦ elim sent [
+          | inl (_, is) ↦ inl (not_short, is ∙ with-flag low small ∙ ap (λ l. 128 + l) low_is)
+          | inr (yes_last, _) ↦ absurd (cc only (yes_last, not_last))
+        ]
+    ]
+
+pub write-signed-bytes-init {𝓁} : write-signed-bytes-init-goal {𝓁}
+write-signed-bytes-init _ known =
+    ([], 9, no_step, refl, refl, size-i64 known.args.val (grind (integers, known.ranges.val)), refl)
+
+pub write-signed-write_all-allowed {𝓁} : write-signed-write_all-allowed-goal {𝓁}
+write-signed-write_all-allowed _ _ cause = (_, _, cause)
+
+pub write-signed_len-bytes-init {𝓁} : write-signed_len-bytes-init-goal {𝓁}
+write-signed_len-bytes-init known =
+    (9, refl, size-i64 known.args.val (grind (integers, known.ranges.val)), grind (lengths))
+
+pub write-signed-bytes-preserved {𝓁} : write-signed-bytes-preserved-goal {𝓁}
+write-signed-bytes-preserved generics known =
+    let (sent, more, steps, written, total, bound, is) = known.bytes.invariant in
+    let x = known.bytes.val in
+    let is_last = known.after-if-val-ge.is_last in
+    let byte = known.if-not-is_last.byte in
+    let test : ((is_last ≡ true) × (is_short x ≡ true)) ⊎ ((is_last ≡ false) × (is_short x ≡ false)) =
+      elim known.after-if-val-ge.branch [
+        | inl way ↦ inl (way.is_last-is, short-yes x way.if-val-ge.is way.if-val-lt64.is)
+        | inr way ↦ inr (way.is_last-is, short-no x (elim way.not-then-val-ge.branch [
+            | inl other ↦ inl other.if-val-ge.is
+            | inr other ↦ inr other.if-val-lt64.is
+          ]))
+      ] in
+    let sending : ((is_last ≡ false) × (byte ≡ bit_or known.low_bits_of_u64-byte.result 128))
+        ⊎ ((is_last ≡ true) × (byte ≡ known.low_bits_of_u64-byte.result)) =
+      elim known.if-not-is_last.branch [
+        | inl way ↦ inl (way.if-not-is_last.is, way.byte-is ∙ way.byte.is)
+        | inr way ↦ inr (way.if-not-is_last.is, way.byte-is)
+      ] in
+    let which = signed-byte x known.cast_unsigned.result known.low_bits_of_u64-byte.result byte is_last
+      known.cast_unsigned.ensures.value known.low_bits_of_u64-byte.ensures.value test sending in
+    let not_short : is_short x ≡ false = elim test [
+      | inl (yes_last, _) ↦ absurd (cc only (yes_last, known.if-is_last.is))
+      | inr (_, none) ↦ none
+    ] in
+    let is_byte : byte ≡ 128 + low_bits x = elim which [
+      | inl (_, b) ↦ b
+      | inr (yes_short, _) ↦ absurd (cc only (yes_short, not_short))
+    ] in
+    let (m, _, split, smaller) = s-more more x bound not_short in
+    let put = subst
+      (λ result. generics.W-Write.write_all_gives known.bytes.w [ byte ] result known.borrow-write_all.new)
+      known.in_ok-write_all.is known.write_all.ensures.value in
+    (sent ++ [ byte ], m, one_more sent [ byte ] known.bytes.w steps (refl, put) refl,
+      grind (lengths, known.bytes_written.is), grind (lengths), rw known.val.is smaller,
+      is ∙ rw (split, is_byte, known.val.is)
+        (sym (append_assoc sent [ 128 + low_bits x ] (signed_bytes m (floor_div x 128)))))
+
+pub write-signed-returns-then-is_last {𝓁} : write-signed-returns-then-is_last-goal {𝓁}
+write-signed-returns-then-is_last generics known =
+    let (sent, more, steps, written, total, bound, is) = known.bytes.invariant in
+    let x = known.bytes.val in
+    let is_last = known.after-if-val-ge.is_last in
+    let byte = known.if-not-is_last.byte in
+    let test : ((is_last ≡ true) × (is_short x ≡ true)) ⊎ ((is_last ≡ false) × (is_short x ≡ false)) =
+      elim known.after-if-val-ge.branch [
+        | inl way ↦ inl (way.is_last-is, short-yes x way.if-val-ge.is way.if-val-lt64.is)
+        | inr way ↦ inr (way.is_last-is, short-no x (elim way.not-then-val-ge.branch [
+            | inl other ↦ inl other.if-val-ge.is
+            | inr other ↦ inr other.if-val-lt64.is
+          ]))
+      ] in
+    let sending : ((is_last ≡ false) × (byte ≡ bit_or known.low_bits_of_u64-byte.result 128))
+        ⊎ ((is_last ≡ true) × (byte ≡ known.low_bits_of_u64-byte.result)) =
+      elim known.if-not-is_last.branch [
+        | inl way ↦ inl (way.if-not-is_last.is, way.byte-is ∙ way.byte.is)
+        | inr way ↦ inr (way.if-not-is_last.is, way.byte-is)
+      ] in
+    let which = signed-byte x known.cast_unsigned.result known.low_bits_of_u64-byte.result byte is_last
+      known.cast_unsigned.ensures.value known.low_bits_of_u64-byte.ensures.value test sending in
+    let yes_short : is_short x ≡ true = elim test [
+      | inl (_, short) ↦ short
+      | inr (not_last, _) ↦ absurd (cc only (not_last, known.if-is_last.is))
+    ] in
+    let is_byte : byte ≡ low_bits x = elim which [
+      | inl (none, _) ↦ absurd (cc only (yes_short, none))
+      | inr (_, b) ↦ b
+    ] in
+    let put = subst
+      (λ result. generics.W-Write.write_all_gives known.bytes.w [ byte ] result known.borrow-write_all.new)
+      known.in_ok-write_all.is known.write_all.ensures.value in
+    (rw (is, s-last more x yes_short, ← is_byte, known.end-w)
+        (one_more sent [ byte ] known.bytes.w steps (refl, put) refl),
+      rw (is, s-last more x yes_short) (grind (lengths, known.bytes_written.is)))
+
+pub write-signed-returns-in_err-write_all {𝓁} : write-signed-returns-in_err-write_all-goal {𝓁}
+write-signed-returns-in_err-write_all generics known =
+    let (sent, more, steps, written, total, bound, is) = known.bytes.invariant in
+    let x = known.bytes.val in
+    let is_last = known.after-if-val-ge.is_last in
+    let byte = known.if-not-is_last.byte in
+    let test : ((is_last ≡ true) × (is_short x ≡ true)) ⊎ ((is_last ≡ false) × (is_short x ≡ false)) =
+      elim known.after-if-val-ge.branch [
+        | inl way ↦ inl (way.is_last-is, short-yes x way.if-val-ge.is way.if-val-lt64.is)
+        | inr way ↦ inr (way.is_last-is, short-no x (elim way.not-then-val-ge.branch [
+            | inl other ↦ inl other.if-val-ge.is
+            | inr other ↦ inr other.if-val-lt64.is
+          ]))
+      ] in
+    let sending : ((is_last ≡ false) × (byte ≡ bit_or known.low_bits_of_u64-byte.result 128))
+        ⊎ ((is_last ≡ true) × (byte ≡ known.low_bits_of_u64-byte.result)) =
+      elim known.if-not-is_last.branch [
+        | inl way ↦ inl (way.if-not-is_last.is, way.byte-is ∙ way.byte.is)
+        | inr way ↦ inr (way.if-not-is_last.is, way.byte-is)
+      ] in
+    let which = signed-byte x known.cast_unsigned.result known.low_bits_of_u64-byte.result byte is_last
+      known.cast_unsigned.ensures.value known.low_bits_of_u64-byte.ensures.value test sending in
+    let (rest, head) = s-head more x byte bound which in
+    let failed = subst
+      (λ result. generics.W-Write.write_all_gives known.bytes.w [ byte ] result known.borrow-write_all.new)
+      known.in_err-write_all.is known.write_all.ensures.value in
+    (sent, byte, rest, known.bytes.w, is ∙ ap (λ l. sent ++ l) head, steps, rw known.end-w failed)
+
+pub write-signed_len-bytes-preserved {𝓁} : write-signed_len-bytes-preserved-goal {𝓁}
+write-signed_len-bytes-preserved known =
+    let (more, total, bound, counted) = known.bytes.invariant in
+    let x = known.bytes.val in
+    let not_short : is_short x ≡ false = short-no x (elim known.not-then-val-ge.branch [
+      | inl other ↦ inl other.if-val-ge.is
+      | inr other ↦ inr other.if-val-lt64.is
+    ]) in
+    let (m, more_is, split, smaller) = s-more more x bound not_short in
+    (m, omega (total, more_is, known.bytes_needed.is), rw known.val.is smaller,
+      counted ∙ rw split (grind (known.bytes_needed.is, known.val.is)))

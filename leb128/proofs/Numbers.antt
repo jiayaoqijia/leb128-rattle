@@ -1,0 +1,49 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Single steps of the code, on plain numbers.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub low-seven : (byte : ℕ) → byte < 2 ^ 8 → bit_and byte 127 ≡ byte % 128
+low-seven byte _ = bit_and-two-pow-sub-one 7 byte
+
+pub low-eight : (n : ℕ) → bit_and n 255 ≡ n % 256
+low-eight n = bit_and-two-pow-sub-one 8 n
+
+pub with-flag : (low : ℕ) → low < 128 → bit_or low 128 ≡ 128 + low
+with-flag low small = bit_or_comm low 128 ∙ mul-two-pow-bit_or 7 1 low small ∙ omega
+
+-- `bits | part << k`
+joined : (k bits part : ℕ) → bits < 2 ^ k → bit_or bits (part * 2 ^ k) ≡ bits + 2 ^ k * part
+joined k bits part small = bit_or_comm bits (part * 2 ^ k) ∙ mul-two-pow-bit_or k part bits small ∙ omega
+
+pub joined-at : (count bits low : ℕ) → count < 10 → bits < 128 ^ count → low < 128
+    → bit_or bits (low * 2 ^ (7 * count) % 2 ^ 64) ≡ (bits + 128 ^ count * low) % 2 ^ 64
+joined-at zero bits low _ small lowsmall =
+    let part : low * 2 ^ 0 % 2 ^ 64 ≡ low * 2 ^ 0 = omega in rw part (joined 0 bits low small ∙ omega)
+joined-at (suc zero) bits low _ small lowsmall =
+    let part : low * 2 ^ 7 % 2 ^ 64 ≡ low * 2 ^ 7 = omega in rw part (joined 7 bits low small ∙ omega)
+joined-at (suc (suc zero)) bits low _ small lowsmall =
+    let part : low * 2 ^ 14 % 2 ^ 64 ≡ low * 2 ^ 14 = omega in rw part (joined 14 bits low small ∙ omega)
+joined-at (suc (suc (suc zero))) bits low _ small lowsmall =
+    let part : low * 2 ^ 21 % 2 ^ 64 ≡ low * 2 ^ 21 = omega in rw part (joined 21 bits low small ∙ omega)
+joined-at (suc (suc (suc (suc zero)))) bits low _ small lowsmall =
+    let part : low * 2 ^ 28 % 2 ^ 64 ≡ low * 2 ^ 28 = omega in rw part (joined 28 bits low small ∙ omega)
+joined-at (suc (suc (suc (suc (suc zero))))) bits low _ small lowsmall =
+    let part : low * 2 ^ 35 % 2 ^ 64 ≡ low * 2 ^ 35 = omega in rw part (joined 35 bits low small ∙ omega)
+joined-at (suc (suc (suc (suc (suc (suc zero)))))) bits low _ small lowsmall =
+    let part : low * 2 ^ 42 % 2 ^ 64 ≡ low * 2 ^ 42 = omega in rw part (joined 42 bits low small ∙ omega)
+joined-at (suc (suc (suc (suc (suc (suc (suc zero))))))) bits low _ small lowsmall =
+    let part : low * 2 ^ 49 % 2 ^ 64 ≡ low * 2 ^ 49 = omega in rw part (joined 49 bits low small ∙ omega)
+joined-at (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) bits low _ small lowsmall =
+    let part : low * 2 ^ 56 % 2 ^ 64 ≡ low * 2 ^ 56 = omega in rw part (joined 56 bits low small ∙ omega)
+joined-at (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) bits low _ small lowsmall =
+    let part : low * 2 ^ 63 % 2 ^ 64 ≡ low % 2 * 2 ^ 63 = omega in
+      rw part (joined 63 bits (low % 2) small ∙ omega)
+joined-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))) _ _ large _ _ = absurd omega

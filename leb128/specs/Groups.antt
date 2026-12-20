@@ -1,0 +1,44 @@
+-- Copyright 2026 The leb128-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the private functions of `read` promise each other. No contract of a public function needs this.
+
+from Prim.Native.Nat use min, suc, ℕ, ◌%◌, ◌<◌, ◌^◌
+from Rattle.leb128.specs.Numbers use ends, unsigned
+from Rattle.leb128.specs.Streams use Fails, Gets
+from Rattle.leb128.types use read-Error, read-Groups
+use Rattle.leb128.types
+from Rattle.std.specs.System.Io.Streams use Reading, Steps
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.List use length
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub AreGroups : List ℕ → read-Groups → Type 0
+AreGroups bytes groups =
+    (front : List ℕ) × (bytes ≡ front ++ [ groups.last ])
+    × (ends front ≡ false)
+    × (groups.last < 128)
+    × (groups.count ≡ min (suc (length front)) 11)
+    × (length front < 10 → groups.bits ≡ unsigned bytes % 2 ^ 64)
+
+abbrev pub SplitsGroups : List ℕ → Result read-Groups read-Error → List ℕ → Type 0
+SplitsGroups old (Ok groups) new = (bytes : List ℕ) × AreGroups bytes groups × (old ≡ bytes ++ new)
+SplitsGroups old (Err (types.read-Error.IoError error)) new = (ends old ≡ false) × (error ≡ 0) × (new ≡ [])
+SplitsGroups old (Err types.read-Error.Overflow) new = ⊥
+
+abbrev pub ReadsGroups : {S : Type 0} → Reading S (Unit {0})
+    → (before : S) → Result read-Groups read-Error → (after : S) → Type 0
+ReadsGroups reads before (Ok groups) after =
+    (bytes : List ℕ) × Steps (Gets reads) before bytes after × AreGroups bytes groups
+ReadsGroups {S} reads before (Err (types.read-Error.IoError error)) after =
+    (bytes : List ℕ) × (middle : S) × Steps (Gets reads) before bytes middle
+    × (ends bytes ≡ false) × Fails reads middle error after
+ReadsGroups reads before (Err types.read-Error.Overflow) after = ⊥
+
+-- For the loops that write: the size of a number, where `negsuc m` is -1 - m
+abbrev pub size : ℤ → ℕ
+size (pos m) = m
+size (negsuc m) = m
